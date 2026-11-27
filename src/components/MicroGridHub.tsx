@@ -66,6 +66,19 @@ interface PlacedNode {
   isExpanded: boolean;
 }
 
+interface FluidCube {
+  key: string;
+  homeX: number;
+  homeY: number;
+  dx: number;
+  dy: number;
+  baseScale: number;
+  currentScale: number;
+  opacity: number;
+  swayDur: string;
+  swayDelay: string;
+}
+
 const GAP = 5;
 
 export function MicroGridHub() {
@@ -118,7 +131,6 @@ export function MicroGridHub() {
     el.style.setProperty('--my', `${e.clientY - rect.top}px`);
   };
 
-  // Compute exact cell dimensions for smooth absolute morphing
   const gridMetrics = useMemo(() => {
     const target = boxSize.width < 640 ? 54 : 62;
     const cols = Math.max(6, Math.floor((boxSize.width + GAP) / (target + GAP)));
@@ -128,12 +140,19 @@ export function MicroGridHub() {
     return { cols, rows, cellW, cellH };
   }, [boxSize]);
 
-  // Compute stagnant anchor positions & filler cells with half-square breathing gap around expanded cards
-  const { placedNodes, fillerCells } = useMemo(() => {
-    const { cols, rows } = gridMetrics;
-    const occupied = new Set<string>();
-    const expandedBoxes: { minC: number; maxC: number; minR: number; maxR: number }[] = [];
+  // 1. Place stagnant clickable nodes & track their resting footprints
+  // 2. Run a fast 4-pass fluid repulsion simulation on blank cubes so they push each other smoothly
+  const { placedNodes, fluidCubes } = useMemo(() => {
+    const { cols, rows, cellW, cellH } = gridMetrics;
+    const baseOccupied = new Set<string>();
     const placed: PlacedNode[] = [];
+
+    const expandedRects: {
+      cx: number;
+      cy: number;
+      halfW: number;
+      halfH: number;
+    }[] = [];
 
     for (const node of MICRO_NODES) {
       const isExpanded = expandedIds.includes(node.id);
@@ -146,29 +165,39 @@ export function MicroGridHub() {
       const col = Math.max(0, Math.min(cols - w, anchorC));
       const row = Math.max(0, Math.min(rows - h, anchorR));
 
-      const offsets = getShapeOccupiedOffsets(node.shape, isExpanded, w, h);
-      for (const [dx, dy] of offsets) {
-        occupied.add(`${col + dx}-${row + dy}`);
+      // Resting cells stay permanently reserved as home slots for clickable shapes
+      const baseOffsets = getShapeOccupiedOffsets(node.shape, false, base.w, base.h);
+      for (const [dx, dy] of baseOffsets) {
+        baseOccupied.add(`${col + dx}-${row + dy}`);
       }
 
       if (isExpanded) {
-        expandedBoxes.push({
-          minC: col,
-          maxC: col + w - 1,
-          minR: row,
-          maxR: row + h - 1,
+        const left = col * (cellW + GAP);
+        const top = row * (cellH + GAP);
+        const width = w * cellW + (w - 1) * GAP;
+        const height = h * cellH + (h - 1) * GAP;
+        // Include ~half-square buffer around expanded card
+        expandedRects.push({
+          cx: left + width / 2,
+          cy: top + height / 2,
+          halfW: width / 2 + cellW * 0.35,
+          halfH: height / 2 + cellH * 0.35,
         });
       }
 
       placed.push({ node, col, row, w, h, isExpanded });
     }
 
-    const fillers: {
-      col: number;
-      row: number;
+    // Initialize all blank filler cubes (they stay mounted so GPU transform transitions are 60fps)
+    const cubes: {
       key: string;
-      pushX: number;
-      pushY: number;
+      homeX: number;
+      homeY: number;
+      x: number;
+      y: number;
+      baseScale: number;
+      currentScale: number;
+      opacity: number;
       swayDur: string;
       swayDelay: string;
     }[] = [];
@@ -176,37 +205,98 @@ export function MicroGridHub() {
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const key = `${c}-${r}`;
-        if (occupied.has(key)) continue;
+        if (baseOccupied.has(key)) continue;
 
-        // Calculate half-square push away from any adjacent expanded card
-        let pushX = 0;
-        let pushY = 0;
-        for (const box of expandedBoxes) {
-          const nearCols = c >= box.minC - 1 && c <= box.maxC + 1;
-          const nearRows = r >= box.minR - 1 && r <= box.maxR + 1;
-          if (nearCols && nearRows) {
-            if (c === box.minC - 1) pushX = -0.35;
-            else if (c === box.maxC + 1) pushX = 0.35;
-            if (r === box.minR - 1) pushY = -0.35;
-            else if (r === box.maxR + 1) pushY = 0.35;
-          }
-        }
+        const seed = (c * 37 + r * 23) % 29;
+        // Varied sizes: full (1.0), medium (0.76), and half-size (0.52)
+        const sizeRoll = seed % 7;
+        const baseScale = sizeRoll === 0 || sizeRoll === 4 ? 0.54 : sizeRoll === 2 ? 0.78 : 1;
 
-        // Deterministic organic sway timing per cell
-        const seed = (c * 31 + r * 17) % 19;
-        fillers.push({
-          col: c,
-          row: r,
+        const homeX = c * (cellW + GAP);
+        const homeY = r * (cellH + GAP);
+        cubes.push({
           key,
-          pushX,
-          pushY,
-          swayDur: `${3.8 + (seed % 5) * 0.45}s`,
-          swayDelay: `${-(seed * 0.35).toFixed(2)}s`,
+          homeX,
+          homeY,
+          x: homeX,
+          y: homeY,
+          baseScale,
+          currentScale: baseScale,
+          opacity: baseScale < 0.6 ? 0.75 : 1,
+          swayDur: `${3.6 + (seed % 5) * 0.45}s`,
+          swayDelay: `${-(seed * 0.32).toFixed(2)}s`,
         });
       }
     }
 
-    return { placedNodes: placed, fillerCells: fillers };
+    // 4-pass fluid repulsion simulation:
+    // Pass A: Expanded Bento cards push nearby cubes outward
+    // Pass B: Pushed cubes collide and push neighboring cubes apart
+    if (expandedRects.length > 0) {
+      const minDist = Math.min(cellW, cellH) * 0.92;
+
+      for (let pass = 0; pass < 4; pass++) {
+        // Repel from expanded cards
+        for (const cube of cubes) {
+          const ccx = cube.x + cellW / 2;
+          const ccy = cube.y + cellH / 2;
+
+          for (const rect of expandedRects) {
+            const dx = ccx - rect.cx;
+            const dy = ccy - rect.cy;
+            const overlapX = rect.halfW + (cellW * cube.baseScale) / 2 - Math.abs(dx);
+            const overlapY = rect.halfH + (cellH * cube.baseScale) / 2 - Math.abs(dy);
+
+            if (overlapX > 0 && overlapY > 0) {
+              // Push out along the shallowest axis for clean fluid parting
+              if (overlapX < overlapY) {
+                cube.x += (dx >= 0 ? 1 : -1) * overlapX * 0.85;
+              } else {
+                cube.y += (dy >= 0 ? 1 : -1) * overlapY * 0.85;
+              }
+              cube.currentScale = Math.min(cube.baseScale, 0.72);
+              cube.opacity = 0.65;
+            }
+          }
+        }
+
+        // Cube-to-cube fluid collision relaxation
+        for (let i = 0; i < cubes.length; i++) {
+          const a = cubes[i];
+          for (let j = i + 1; j < cubes.length; j++) {
+            const b = cubes[j];
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const distSq = dx * dx + dy * dy;
+            if (distSq > 0.01 && distSq < minDist * minDist) {
+              const dist = Math.sqrt(distSq);
+              const push = ((minDist - dist) / dist) * 0.28;
+              const px = dx * push;
+              const py = dy * push;
+              a.x -= px;
+              a.y -= py;
+              b.x += px;
+              b.y += py;
+            }
+          }
+        }
+      }
+    }
+
+    const finalCubes: FluidCube[] = cubes.map((cube) => ({
+      key: cube.key,
+      homeX: cube.homeX,
+      homeY: cube.homeY,
+      dx: cube.x - cube.homeX,
+      dy: cube.y - cube.homeY,
+      baseScale: cube.baseScale,
+      currentScale: cube.currentScale,
+      opacity: cube.opacity,
+      swayDur: cube.swayDur,
+      swayDelay: cube.swayDelay,
+    }));
+
+    return { placedNodes: placed, fluidCubes: finalCubes };
   }, [gridMetrics, expandedIds]);
 
   const openNode = (id: string) => {
@@ -318,7 +408,7 @@ export function MicroGridHub() {
         </div>
       )}
 
-      {/* Absolute-Positioned Morphing Canvas */}
+      {/* GPU-Accelerated Morphing & Fluid Canvas */}
       <div
         ref={containerRef}
         onMouseMove={handleMouseMove}
@@ -368,35 +458,31 @@ export function MicroGridHub() {
           </div>
         ) : (
           <>
-            {/* Blank Filler Cubes with subtle individual sway & half-square push around open boxes */}
-            {fillerCells.map((cell) => {
-              const left = cell.col * (cellW + GAP) + cell.pushX * (cellW * 0.45);
-              const top = cell.row * (cellH + GAP) + cell.pushY * (cellH * 0.45);
-              const isPushed = cell.pushX !== 0 || cell.pushY !== 0;
-
-              return (
+            {/* Fluid Blank Cubes (varied sizes incl. half-size, GPU transform-only fluid push + rotational sway) */}
+            {fluidCubes.map((cube) => (
+              <div
+                key={`f-${cube.key}`}
+                style={{
+                  left: cube.homeX,
+                  top: cube.homeY,
+                  width: cellW,
+                  height: cellH,
+                  opacity: cube.opacity,
+                  transform: `translate3d(${cube.dx.toFixed(1)}px, ${cube.dy.toFixed(1)}px, 0) scale(${cube.currentScale})`,
+                }}
+                className="absolute z-10 will-change-transform transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              >
                 <div
-                  key={`f-${cell.key}`}
                   style={
                     {
-                      left,
-                      top,
-                      width: cellW,
-                      height: cellH,
-                      '--sway-dur': cell.swayDur,
-                      '--sway-delay': cell.swayDelay,
+                      '--sway-dur': cube.swayDur,
+                      '--sway-delay': cube.swayDelay,
                     } as React.CSSProperties
                   }
-                  className="absolute z-10 transition-[left,top,opacity] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]"
-                >
-                  <div
-                    className={`w-full h-full border rounded-[3px] animate-cube-sway transition-colors duration-300 ${
-                      isPushed ? 'opacity-45 scale-90' : 'opacity-100'
-                    } bg-gradient-to-b from-[#0e0e11] to-[#09090b] border-[#16161b] shadow-[inset_0_1px_0_rgba(255,255,255,0.02)]`}
-                  />
-                </div>
-              );
-            })}
+                  className="w-full h-full border rounded-[4px] animate-cube-sway bg-gradient-to-b from-[#0f0f13] to-[#09090b] border-[#17171d] shadow-[inset_0_1px_0_rgba(255,255,255,0.025)]"
+                />
+              </div>
+            ))}
 
             {/* Morphing Clickable Shapes (1x1, 2x1, 1x2, 2x2, and seamless L-shapes) */}
             {placedNodes.map(({ node, col, row, w, h, isExpanded }, idx) => {
@@ -405,9 +491,8 @@ export function MicroGridHub() {
               const rawWidth = w * cellW + (w - 1) * GAP;
               const rawHeight = h * cellH + (h - 1) * GAP;
 
-              // Leave half-square breathing gap around expanded Bento card
-              const padX = isExpanded ? Math.min(18, cellW * 0.25) : 0;
-              const padY = isExpanded ? Math.min(18, cellH * 0.25) : 0;
+              const padX = isExpanded ? Math.min(16, cellW * 0.22) : 0;
+              const padY = isExpanded ? Math.min(16, cellH * 0.22) : 0;
               const left = rawLeft + padX;
               const top = rawTop + padY;
               const width = rawWidth - padX * 2;
@@ -418,15 +503,12 @@ export function MicroGridHub() {
               const swayDur = `${4.0 + (idx % 4) * 0.5}s`;
               const swayDelay = `${-(idx * 0.45).toFixed(2)}s`;
 
-              // Seamless joined L-shape rendered via SVG path
               if (isLShape) {
                 const isBL = node.shape === 'L-bl';
                 const bw = rawWidth;
                 const bh = rawHeight;
                 const cutX = cellW + GAP * 0.5;
                 const cutY = cellH + GAP * 0.5;
-
-                // Continuous L polygon path
                 const d = isBL
                   ? `M 1 1 H ${cellW} V ${cutY} H ${bw - 1} V ${bh - 1} H 1 Z`
                   : `M ${cutX} 1 H ${bw - 1} V ${bh - 1} H 1 V ${cutY} H ${cutX} Z`;
@@ -444,7 +526,7 @@ export function MicroGridHub() {
                         '--sway-delay': swayDelay,
                       } as React.CSSProperties
                     }
-                    className="absolute z-20 pointer-events-none transition-[left,top,width,height] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                    className="absolute z-20 pointer-events-none transition-[left,top,width,height] duration-400 ease-[cubic-bezier(0.22,1,0.36,1)]"
                   >
                     <div className="w-full h-full relative animate-cube-sway">
                       <svg
@@ -464,7 +546,6 @@ export function MicroGridHub() {
                         />
                       </svg>
 
-                      {/* Icon & ShortCode placed cleanly inside the bottom bar of the L */}
                       <div
                         style={{
                           left: 0,
@@ -516,15 +597,15 @@ export function MicroGridHub() {
                   onClick={() => {
                     if (!isExpanded) openNode(node.id);
                   }}
-                  className={`absolute transition-[left,top,width,height,border-color,box-shadow,background-color] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  className={`absolute contain-layout transition-[left,top,width,height] duration-400 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                     isExpanded ? 'z-30' : 'z-20 cursor-pointer'
                   }`}
                 >
                   <div
-                    className={`w-full h-full rounded-[4px] border overflow-hidden transition-all duration-200 ${
+                    className={`w-full h-full rounded-[4px] border overflow-hidden transition-colors duration-200 ${
                       isExpanded
                         ? 'bg-gradient-to-br from-[#171214] to-[#0f0d0f] border-[#ff4d4d] p-3 sm:p-3.5 flex flex-col justify-between shadow-[0_0_35px_rgba(255,77,77,0.22)]'
-                        : `animate-cube-sway bg-gradient-to-b from-[#17171c] to-[#101014] border-neutral-700/70 hover:border-[#ff4d4d] hover:from-[#1f1315] hover:to-[#140e10] flex items-center justify-center shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_6px_16px_rgba(0,0,0,0.4)]`
+                        : 'animate-cube-sway bg-gradient-to-b from-[#17171c] to-[#101014] border-neutral-700/70 hover:border-[#ff4d4d] hover:from-[#1f1315] hover:to-[#140e10] flex items-center justify-center shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_6px_16px_rgba(0,0,0,0.4)]'
                     }`}
                   >
                     {!isExpanded ? (
@@ -544,7 +625,6 @@ export function MicroGridHub() {
                         <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#ff4d4d]/85" />
                       </>
                     ) : (
-                      /* Expanded Bento Card View (compact, overflow-safe) */
                       <>
                         <div className="flex items-start justify-between gap-2 shrink-0">
                           <div className="flex items-center gap-2 min-w-0">
@@ -647,7 +727,6 @@ export function MicroGridHub() {
                     )}
                   </div>
 
-                  {/* Hover Label */}
                   {!isExpanded && isHovered && (
                     <div className="pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
                       {node.label}

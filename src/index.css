@@ -27,13 +27,13 @@
   background: rgba(255, 77, 77, 0.55);
 }
 
-/* Gentle individual cube sway/hover breathing */
+/* Gentle individual cube sway + rotation */
 @keyframes cubeSway {
   0%, 100% {
-    transform: translate3d(0px, 0px, 0) scale(1);
+    transform: translate3d(0px, 0px, 0) rotate(-1.1deg) scale(1);
   }
   50% {
-    transform: translate3d(0px, -2px, 0) scale(0.985);
+    transform: translate3d(0px, -2.5px, 0) rotate(1.1deg) scale(0.98);
   }
 }
 
