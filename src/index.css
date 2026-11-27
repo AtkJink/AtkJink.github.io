@@ -42,8 +42,103 @@
   will-change: transform;
 }
 
+/* Lava lamp organic drifting blobs */
+@keyframes lavaFloatA {
+  0%, 100% {
+    transform: translate3d(-10%, -8%, 0) scale(1) rotate(0deg);
+    border-radius: 42% 58% 65% 35% / 45% 38% 62% 55%;
+  }
+  50% {
+    transform: translate3d(22%, 18%, 0) scale(1.18) rotate(35deg);
+    border-radius: 58% 42% 38% 62% / 60% 52% 48% 40%;
+  }
+}
+
+@keyframes lavaFloatB {
+  0%, 100% {
+    transform: translate3d(12%, 10%, 0) scale(1.08) rotate(0deg);
+    border-radius: 55% 45% 40% 60% / 38% 62% 45% 55%;
+  }
+  50% {
+    transform: translate3d(-20%, -14%, 0) scale(0.92) rotate(-40deg);
+    border-radius: 40% 60% 58% 42% / 55% 35% 65% 45%;
+  }
+}
+
+@keyframes lavaFloatC {
+  0%, 100% {
+    transform: translate3d(0%, 15%, 0) scale(0.95);
+    border-radius: 48% 52% 62% 38% / 52% 44% 56% 48%;
+  }
+  50% {
+    transform: translate3d(10%, -18%, 0) scale(1.15);
+    border-radius: 62% 38% 45% 55% / 40% 60% 42% 58%;
+  }
+}
+
+.animate-lava-a {
+  animation: lavaFloatA 16s ease-in-out infinite;
+}
+
+.animate-lava-b {
+  animation: lavaFloatB 20s ease-in-out infinite;
+}
+
+.animate-lava-c {
+  animation: lavaFloatC 14s ease-in-out infinite;
+}
+
+/* Sweeping red aurora sheen */
+@keyframes auroraSweep {
+  0% {
+    transform: translate3d(-60%, -60%, 0) rotate(25deg);
+  }
+  100% {
+    transform: translate3d(160%, 160%, 0) rotate(25deg);
+  }
+}
+
+.animate-aurora-sweep {
+  animation: auroraSweep 11s linear infinite;
+}
+
+/* Click ripple ring */
+@keyframes rippleExpand {
+  0% {
+    transform: translate(-50%, -50%) scale(0.15);
+    opacity: 0.75;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.8);
+    opacity: 0;
+  }
+}
+
+.animate-ripple-ring {
+  animation: rippleExpand 700ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Subtle energized border shimmer */
+@keyframes borderPulse {
+  0%, 100% {
+    box-shadow: inset 0 1px 0 rgba(255, 120, 120, 0.14), 0 0 12px rgba(255, 77, 77, 0.08);
+  }
+  50% {
+    box-shadow: inset 0 1px 0 rgba(255, 120, 120, 0.28), 0 0 22px rgba(255, 77, 77, 0.24);
+  }
+}
+
+.animate-border-shimmer {
+  animation: borderPulse 3.6s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .animate-cube-sway {
+  .animate-cube-sway,
+  .animate-lava-a,
+  .animate-lava-b,
+  .animate-lava-c,
+  .animate-aurora-sweep,
+  .animate-border-shimmer {
     animation: none;
   }
 }
