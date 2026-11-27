@@ -208,14 +208,21 @@ export function MicroGridHub() {
   );
 
   const closeNode = useCallback(
-    (id: string, x?: number, y?: number, w?: number, h?: number) => {
-      clearAutoClose(id);
-      if (x !== undefined && y !== undefined && w !== undefined && h !== undefined) {
-        triggerShapeRipple(x, y, w, h, 'rect');
-      }
-      setExpandedIds((prev) => prev.filter((item) => item !== id));
+    (node: MicroNode, col: number, row: number) => {
+      clearAutoClose(node.id);
+      const { cols, rows, cellW, cellH } = gridMetrics;
+      const base = getShapeBaseSpan(node.shape);
+      const bw = Math.min(cols, base.w);
+      const bh = Math.min(rows, base.h);
+      const bx = col * (cellW + GAP);
+      const by = row * (cellH + GAP);
+      const bWidth = bw * cellW + (bw - 1) * GAP;
+      const bHeight = bh * cellH + (bh - 1) * GAP;
+      // On close: ripple from the original collapsed shape
+      triggerShapeRipple(bx, by, bWidth, bHeight, node.shape);
+      setExpandedIds((prev) => prev.filter((item) => item !== node.id));
     },
-    [clearAutoClose, triggerShapeRipple]
+    [clearAutoClose, gridMetrics, triggerShapeRipple]
   );
 
   const closeAll = useCallback(() => {
@@ -457,10 +464,25 @@ export function MicroGridHub() {
     return { placedNodes: placed, fluidCubes: finalCubes };
   }, [gridMetrics, expandedIds, boxSize, activeWave]);
 
-  const openNode = (id: string, x: number, y: number, w: number, h: number, shape: TileShape) => {
-    triggerShapeRipple(x, y, w, h, shape);
-    setExpandedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
-    scheduleAutoClose(id);
+  const openNode = (node: MicroNode, col: number, row: number) => {
+    const { cols, rows, cellW, cellH } = gridMetrics;
+    const ew = Math.min(cols, node.expandCols);
+    const eh = Math.min(rows, node.expandRows);
+    const base = getShapeBaseSpan(node.shape);
+    const anchorC = Math.round(node.rx * (cols - base.w));
+    const anchorR = Math.round(node.ry * (rows - base.h));
+    const eCol = Math.max(0, Math.min(cols - ew, anchorC));
+    const eRow = Math.max(0, Math.min(rows - eh, anchorR));
+    const rawW = ew * cellW + (ew - 1) * GAP;
+    const rawH = eh * cellH + (eh - 1) * GAP;
+    const padX = Math.min(16, cellW * 0.22);
+    const padY = Math.min(16, cellH * 0.22);
+    const ex = (eCol || col) * (cellW + GAP) + padX;
+    const ey = (eRow || row) * (cellH + GAP) + padY;
+    // On open: ripple from the expanded opened shape
+    triggerShapeRipple(ex, ey, rawW - padX * 2, rawH - padY * 2, 'rect');
+    setExpandedIds((prev) => (prev.includes(node.id) ? prev : [...prev, node.id]));
+    scheduleAutoClose(node.id);
   };
 
   const startLightsOut = () => {
@@ -718,7 +740,7 @@ export function MicroGridHub() {
                           d={d}
                           onMouseEnter={() => setHoveredId(node.id)}
                           onMouseLeave={() => setHoveredId(null)}
-                          onClick={() => openNode(node.id, left, top, bw, bh, node.shape)}
+                          onClick={() => openNode(node, col, row)}
                           className="pointer-events-auto cursor-pointer transition-all duration-200"
                           fill={`url(#${gradId})`}
                           stroke={strokeColor}
@@ -787,7 +809,7 @@ export function MicroGridHub() {
                   }}
                   onClick={() => {
                     if (!isExpanded) {
-                      openNode(node.id, left, top, width, height, node.shape);
+                      openNode(node, col, row);
                     }
                   }}
                   className={`absolute contain-layout transition-[left,top,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${
@@ -838,7 +860,7 @@ export function MicroGridHub() {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              closeNode(node.id, left, top, width, height);
+                              closeNode(node, col, row);
                             }}
                             className="p-1 rounded-lg text-neutral-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
                             aria-label={`Collapse ${node.label}`}

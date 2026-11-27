@@ -7,42 +7,34 @@ export interface ShapeRippleEvent {
   y: number;
   width: number;
   height: number;
-  /** Shape of the box when the ripple was emitted ('rect' when closing from expanded card) */
+  /** 'rect' on open (expanded shape), or node.shape on close (original shape) */
   shape: TileShape | 'rect';
   cellW: number;
   cellH: number;
   gap: number;
 }
 
-interface Segment {
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
+interface ContourPoint {
+  x: number;
+  y: number;
   nx: number;
   ny: number;
+  angle: number;
   phase: number;
-  driftX: number;
-  driftY: number;
-  fadeBias: number;
 }
 
 interface ActiveWave {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  shape: TileShape | 'rect';
-  cellW: number;
-  cellH: number;
-  gap: number;
+  cx: number;
+  cy: number;
   startTime: number;
   duration: number;
   maxTravel: number;
   baseAlpha: number;
   lineWidth: number;
-  warpAmp: number;
-  segments: Segment[];
+  blobAmp: number;
+  freqA: number;
+  freqB: number;
+  points: ContourPoint[];
 }
 
 interface RippleOverlayProps {
@@ -91,7 +83,7 @@ function buildVertices(
   ];
 }
 
-function buildSegments(
+function buildContourPoints(
   x: number,
   y: number,
   w: number,
@@ -100,60 +92,43 @@ function buildSegments(
   cellW: number,
   cellH: number,
   gap: number
-): Segment[] {
+): ContourPoint[] {
   const verts = buildVertices(x, y, w, h, shape, cellW, cellH, gap);
   const cx = x + w / 2;
   const cy = y + h / 2;
-  const segments: Segment[] = [];
-  const subPerEdge = verts.length > 4 ? 4 : 5;
+  const points: ContourPoint[] = [];
+  const subPerEdge = verts.length > 4 ? 7 : 9;
 
   for (let i = 0; i < verts.length; i++) {
     const [ax, ay] = verts[i];
     const [bx, by] = verts[(i + 1) % verts.length];
-
-    // Outward normal for clockwise polygon
     const edx = bx - ax;
     const edy = by - ay;
-    const len = Math.hypot(edx, edy) || 1;
-    // Perpendicular pointing away from shape center
-    let nx = edy / len;
-    let ny = -edx / len;
-    const midX = (ax + bx) / 2;
-    const midY = (ay + by) / 2;
-    if (nx * (midX - cx) + ny * (midY - cy) < 0) {
-      nx = -nx;
-      ny = -ny;
-    }
 
     for (let s = 0; s < subPerEdge; s++) {
-      const t1 = s / subPerEdge;
-      const t2 = (s + 1) / subPerEdge;
-      const sx1 = ax + edx * t1;
-      const sy1 = ay + edy * t1;
-      const sx2 = ax + edx * t2;
-      const sy2 = ay + edy * t2;
-
-      segments.push({
-        x1: sx1,
-        y1: sy1,
-        x2: sx2,
-        y2: sy2,
-        nx,
-        ny,
-        phase: Math.random() * Math.PI * 2,
-        driftX: (Math.random() - 0.5) * 26,
-        driftY: (Math.random() - 0.5) * 26,
-        fadeBias: 0.75 + Math.random() * 0.5,
+      const t = s / subPerEdge;
+      const px = ax + edx * t;
+      const py = ay + edy * t;
+      const dx = px - cx;
+      const dy = py - cy;
+      const dist = Math.hypot(dx, dy) || 1;
+      points.push({
+        x: px,
+        y: py,
+        nx: dx / dist,
+        ny: dy / dist,
+        angle: Math.atan2(dy, dx),
+        phase: Math.random() * 0.6,
       });
     }
   }
 
-  return segments;
+  return points;
 }
 
 /**
- * Draws slower, shape-conforming ripples (including L-shapes) that warp and fracture
- * into dissolving fragments as they travel outward.
+ * Draws continuous, gap-free ripples that start as the exact shape
+ * and smoothly warp into an organic blob before fizzling out.
  */
 export function RippleOverlay({ latestRipple }: RippleOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -180,23 +155,22 @@ export function RippleOverlay({ latestRipple }: RippleOverlayProps) {
     const now = performance.now();
     const count = 2 + Math.floor(Math.random() * 2); // 2-3 waves
 
+    const cx = latestRipple.x + latestRipple.width / 2;
+    const cy = latestRipple.y + latestRipple.height / 2;
+
     for (let i = 0; i < count; i++) {
       wavesRef.current.push({
-        x: latestRipple.x,
-        y: latestRipple.y,
-        width: latestRipple.width,
-        height: latestRipple.height,
-        shape: latestRipple.shape,
-        cellW: latestRipple.cellW,
-        cellH: latestRipple.cellH,
-        gap: latestRipple.gap,
-        startTime: now + i * (130 + Math.random() * 70),
-        duration: 1250 + i * 260 + Math.random() * 220,
-        maxTravel: 130 + i * 55 + Math.random() * 65,
-        baseAlpha: 0.5 - i * 0.1,
+        cx,
+        cy,
+        startTime: now + i * (130 + Math.random() * 65),
+        duration: 1300 + i * 260 + Math.random() * 220,
+        maxTravel: 125 + i * 50 + Math.random() * 60,
+        baseAlpha: 0.46 - i * 0.1,
         lineWidth: 1.6 - i * 0.25,
-        warpAmp: 8 + i * 5 + Math.random() * 6,
-        segments: buildSegments(
+        blobAmp: 14 + i * 7 + Math.random() * 8,
+        freqA: 2 + Math.floor(Math.random() * 2),
+        freqB: 3 + Math.floor(Math.random() * 3),
+        points: buildContourPoints(
           latestRipple.x,
           latestRipple.y,
           latestRipple.width,
@@ -230,50 +204,56 @@ export function RippleOverlay({ latestRipple }: RippleOverlayProps) {
           const progress = elapsed / w.duration;
           if (progress >= 1) continue;
 
-          // Smooth deceleration as wave travels outward
-          const eased = 1 - Math.pow(1 - progress, 2.4);
+          const eased = 1 - Math.pow(1 - progress, 2.3);
           const travel = eased * w.maxTravel;
-          // Break apart progressively after 18% travel
-          const breakFactor = Math.max(0, (progress - 0.18) / 0.82);
+          const alpha = w.baseAlpha * Math.pow(1 - progress, 1.85);
+          if (alpha < 0.008) continue;
 
-          ctx.lineCap = 'round';
+          // Blend from exact sharp shape (0) -> organic rounded blob (1)
+          const blobness = Math.min(1, progress * 1.35);
 
-          for (const seg of w.segments) {
-            const warp = Math.sin(seg.phase + progress * 6.5) * w.warpAmp * progress;
-            const driftScale = breakFactor * breakFactor;
+          const displaced = w.points.map((pt) => {
+            const wobble =
+              (Math.sin(pt.angle * w.freqA + progress * 4.5 + pt.phase) * 0.65 +
+                Math.cos(pt.angle * w.freqB - progress * 3.2) * 0.35) *
+              w.blobAmp *
+              blobness;
 
-            const ox = seg.nx * (travel + warp) + seg.driftX * driftScale;
-            const oy = seg.ny * (travel + warp) + seg.driftY * driftScale;
+            const r = travel + wobble;
+            return {
+              x: pt.x + pt.nx * r,
+              y: pt.y + pt.ny * r,
+            };
+          });
 
-            const mx = (seg.x1 + seg.x2) / 2 + ox;
-            const my = (seg.y1 + seg.y2) / 2 + oy;
+          ctx.strokeStyle = `rgba(255, 77, 77, ${alpha.toFixed(3)})`;
+          ctx.lineWidth = Math.max(0.5, w.lineWidth * (1 - progress * 0.5));
+          ctx.beginPath();
 
-            // Shrink segment length as it breaks apart
-            const shrink = Math.max(0.18, 1 - breakFactor * 0.72);
-            const dx = ((seg.x2 - seg.x1) / 2) * shrink;
-            const dy = ((seg.y2 - seg.y1) / 2) * shrink;
-
-            // Slight rotation of broken fragments
-            const rot = breakFactor * Math.sin(seg.phase) * 0.35;
-            const cos = Math.cos(rot);
-            const sin = Math.sin(rot);
-            const rdx = dx * cos - dy * sin;
-            const rdy = dx * sin + dy * cos;
-
-            const segAlpha = Math.max(
-              0,
-              w.baseAlpha * Math.pow(1 - progress, 1.65) * seg.fadeBias
-            );
-            if (segAlpha < 0.01) continue;
-
-            ctx.strokeStyle = `rgba(255, 77, 77, ${segAlpha.toFixed(3)})`;
-            ctx.lineWidth = Math.max(0.5, w.lineWidth * (1 - progress * 0.55));
-            ctx.beginPath();
-            ctx.moveTo(mx - rdx, my - rdy);
-            ctx.lineTo(mx + rdx, my + rdy);
-            ctx.stroke();
+          if (blobness < 0.12) {
+            // Crisp shape at start
+            ctx.moveTo(displaced[0].x, displaced[0].y);
+            for (let k = 1; k < displaced.length; k++) {
+              ctx.lineTo(displaced[k].x, displaced[k].y);
+            }
+            ctx.closePath();
+          } else {
+            // Continuous smooth closed curve (quadratic midpoints) as it warps into a blob
+            const n = displaced.length;
+            const firstMidX = (displaced[n - 1].x + displaced[0].x) / 2;
+            const firstMidY = (displaced[n - 1].y + displaced[0].y) / 2;
+            ctx.moveTo(firstMidX, firstMidY);
+            for (let k = 0; k < n; k++) {
+              const curr = displaced[k];
+              const next = displaced[(k + 1) % n];
+              const midX = (curr.x + next.x) / 2;
+              const midY = (curr.y + next.y) / 2;
+              ctx.quadraticCurveTo(curr.x, curr.y, midX, midY);
+            }
+            ctx.closePath();
           }
 
+          ctx.stroke();
           nextWaves.push(w);
         }
 
