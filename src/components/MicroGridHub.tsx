@@ -121,6 +121,7 @@ export function MicroGridHub() {
   const [expandedIds, setExpandedIds] = useState<string[]>([]);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [shimmerMode, setShimmerMode] = useState<ShimmerMode>('pulse');
+  const [rippleSpeed, setRippleSpeed] = useState(1.0);
   const [statusIdx, setStatusIdx] = useState(0);
   const [latestRipple, setLatestRipple] = useState<ShapeRippleEvent | null>(null);
   const [activeWave, setActiveWave] = useState<{ cx: number; cy: number; range: number; tick: number } | null>(null);
@@ -183,10 +184,16 @@ export function MicroGridHub() {
   const triggerShapeRipple = useCallback(
     (x: number, y: number, width: number, height: number, shape: TileShape | 'rect') => {
       const id = Date.now() + Math.random();
+      const rect = containerRef.current?.getBoundingClientRect();
+      const offsetX = rect?.left ?? 0;
+      const offsetY = rect?.top ?? 0;
+      const vx = x + offsetX;
+      const vy = y + offsetY;
+
       setLatestRipple({
         id,
-        x,
-        y,
+        x: vx,
+        y: vy,
         width,
         height,
         shape,
@@ -546,31 +553,49 @@ export function MicroGridHub() {
       <LavaBackground />
 
       {/* True Shape-Conforming Traveling Ripples */}
-      <RippleOverlay latestRipple={latestRipple} />
+      <RippleOverlay latestRipple={latestRipple} speedMultiplier={rippleSpeed} />
 
-      {/* Border Switcher: Pulse vs Stealth */}
+      {/* Border Switcher & Ripple Speed Slider */}
       {!gameMode && (
-        <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-50 flex items-center gap-1 p-1 rounded-full bg-[#0a090b]/90 backdrop-blur-xl border border-neutral-800/90 shadow-2xl">
-          <span className="px-2.5 text-[10px] font-mono uppercase tracking-wider text-neutral-500 hidden sm:inline">
-            Border
-          </span>
-          {SHIMMER_LABELS.map((item) => {
-            const active = shimmerMode === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setShimmerMode(item.id)}
-                className={`px-3 py-1 rounded-full text-[11px] font-mono transition-all ${
-                  active
-                    ? 'bg-[#ff4d4d] text-white font-semibold shadow-sm'
-                    : 'text-neutral-400 hover:text-white hover:bg-neutral-800/70'
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
+        <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-50 flex flex-wrap items-center justify-center gap-2 p-1.5 px-2.5 rounded-full bg-[#0a090b]/90 backdrop-blur-xl border border-neutral-800/90 shadow-2xl">
+          <div className="flex items-center gap-1">
+            <span className="px-1.5 text-[10px] font-mono uppercase tracking-wider text-neutral-500 hidden sm:inline">
+              Border
+            </span>
+            {SHIMMER_LABELS.map((item) => {
+              const active = shimmerMode === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setShimmerMode(item.id)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-mono transition-all ${
+                    active
+                      ? 'bg-[#ff4d4d] text-white font-semibold shadow-sm'
+                      : 'text-neutral-400 hover:text-white hover:bg-neutral-800/70'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="w-px h-4 bg-neutral-800" />
+
+          <label className="flex items-center gap-2 px-1.5 text-[10px] font-mono text-neutral-400">
+            <span className="uppercase tracking-wider text-neutral-500">Ripple</span>
+            <input
+              type="range"
+              min="0.15"
+              max="1.5"
+              step="0.05"
+              value={rippleSpeed}
+              onChange={(e) => setRippleSpeed(parseFloat(e.target.value))}
+              className="w-20 accent-[#ff4d4d] cursor-pointer"
+            />
+            <span className="w-8 text-right text-neutral-200">{rippleSpeed.toFixed(2)}x</span>
+          </label>
         </div>
       )}
 

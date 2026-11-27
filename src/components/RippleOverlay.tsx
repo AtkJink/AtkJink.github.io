@@ -47,6 +47,7 @@ interface ActiveWave {
 
 interface RippleOverlayProps {
   latestRipple: ShapeRippleEvent | null;
+  speedMultiplier: number;
 }
 
 function buildVertices(
@@ -147,7 +148,7 @@ function buildContourPoints(
  * Draws continuous, gap-free ripples that start as the exact shape (including L-shapes),
  * expand outward without folding, and gradually warp into an organic blob before fizzling out.
  */
-export function RippleOverlay({ latestRipple }: RippleOverlayProps) {
+export function RippleOverlay({ latestRipple, speedMultiplier }: RippleOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const wavesRef = useRef<ActiveWave[]>([]);
   const rafRef = useRef<number>(0);
@@ -185,13 +186,15 @@ export function RippleOverlay({ latestRipple }: RippleOverlayProps) {
       latestRipple.gap
     );
 
+    const speed = Math.max(0.15, speedMultiplier);
+
     for (let i = 0; i < count; i++) {
       wavesRef.current.push({
         cx,
         cy,
         avgR,
-        startTime: now + i * (130 + Math.random() * 65),
-        duration: 1300 + i * 260 + Math.random() * 220,
+        startTime: now + (i * (130 + Math.random() * 65)) / speed,
+        duration: (1300 + i * 260 + Math.random() * 220) / speed,
         maxTravel: 125 + i * 50 + Math.random() * 60,
         baseAlpha: 0.46 - i * 0.1,
         lineWidth: 1.6 - i * 0.25,
