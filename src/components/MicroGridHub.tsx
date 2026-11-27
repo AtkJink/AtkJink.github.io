@@ -21,6 +21,8 @@ import {
   MICRO_NODES,
   type MicroNode,
 } from '../data/microGridData';
+import { LavaBackground } from './LavaBackground';
+import { RippleOverlay, type ShapeRippleEvent } from './RippleOverlay';
 
 const STATUS_CYCLE = [
   'Designing v2',
@@ -35,6 +37,26 @@ const SHIMMER_LABELS: { id: ShimmerMode; label: string }[] = [
   { id: 'pulse', label: 'Pulse' },
   { id: 'stealth', label: 'Stealth' },
 ];
+
+/** Isolated clock so 1-second ticks never re-render the 200-cube grid */
+function LiveClockReadout() {
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const dateStr = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+
+  return (
+    <div>
+      <p className="font-mono text-lg sm:text-xl font-bold text-white leading-tight">{timeStr}</p>
+      <p className="font-mono text-[10px] text-neutral-400">{dateStr}</p>
+    </div>
+  );
+}
 
 function NodeIcon({ name, className }: { name: MicroNode['iconName']; className?: string }) {
   switch (name) {
@@ -87,21 +109,6 @@ interface FluidCube {
   rippleHit: boolean;
 }
 
-interface RippleRingSpec {
-  sizePx: number;
-  durMs: number;
-  delayMs: number;
-  scaleTo: number;
-  alpha: number;
-}
-
-interface RippleWave {
-  id: number;
-  x: number;
-  y: number;
-  rings: RippleRingSpec[];
-}
-
 const GAP = 5;
 const AUTO_CLOSE_MS = 10000;
 
@@ -114,9 +121,8 @@ export function MicroGridHub() {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [shimmerMode, setShimmerMode] = useState<ShimmerMode>('pulse');
   const [statusIdx, setStatusIdx] = useState(0);
-  const [now, setNow] = useState(() => new Date());
-  const [ripples, setRipples] = useState<RippleWave[]>([]);
-  const [activeWave, setActiveWave] = useState<{ x: number; y: number; range: number; tick: number } | null>(null);
+  const [latestRipple, setLatestRipple] = useState<ShapeRippleEvent | null>(null);
+  const [activeWave, setActiveWave] = useState<{ cx: number; cy: number; range: number; tick: number } | null>(null);
 
   // Lights Out game mode
   const [gameMode, setGameMode] = useState(false);
@@ -134,11 +140,6 @@ export function MicroGridHub() {
     const observer = new ResizeObserver(updateSize);
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -169,41 +170,29 @@ export function MicroGridHub() {
     [clearAutoClose]
   );
 
-  const spawnDynamicRipple = useCallback((x: number, y: number) => {
+  const triggerShapeRipple = useCallback((x: number, y: number, width: number, height: number) => {
     const id = Date.now() + Math.random();
-    const ringCount = 2 + Math.floor(Math.random() * 3); // 2 to 4 rings
-    const range = 140 + Math.random() * 140; // 140px to 280px
-
-    const rings: RippleRingSpec[] = Array.from({ length: ringCount }, (_, i) => ({
-      sizePx: Math.round(110 + i * (35 + Math.random() * 35)),
-      durMs: Math.round(580 + i * 140 + Math.random() * 180),
-      delayMs: Math.round(i * (60 + Math.random() * 60)),
-      scaleTo: Number((1.4 + Math.random() * 0.9).toFixed(2)),
-      alpha: Number((0.42 - i * 0.08 + Math.random() * 0.1).toFixed(2)),
-    }));
-
-    const maxLife = Math.max(...rings.map((r) => r.durMs + r.delayMs)) + 80;
-
-    setRipples((prev) => [...prev.slice(-4), { id, x, y, rings }]);
-    setActiveWave({ x, y, range, tick: id });
-
-    window.setTimeout(() => {
-      setRipples((prev) => prev.filter((r) => r.id !== id));
-    }, maxLife);
+    setLatestRipple({ id, x, y, width, height });
+    setActiveWave({
+      cx: x + width / 2,
+      cy: y + height / 2,
+      range: 160 + Math.random() * 110,
+      tick: id,
+    });
     window.setTimeout(() => {
       setActiveWave((prev) => (prev?.tick === id ? null : prev));
-    }, 380);
+    }, 360);
   }, []);
 
   const closeNode = useCallback(
-    (id: string, rx?: number, ry?: number) => {
+    (id: string, x?: number, y?: number, w?: number, h?: number) => {
       clearAutoClose(id);
-      if (rx !== undefined && ry !== undefined) {
-        spawnDynamicRipple(rx, ry);
+      if (x !== undefined && y !== undefined && w !== undefined && h !== undefined) {
+        triggerShapeRipple(x, y, w, h);
       }
       setExpandedIds((prev) => prev.filter((item) => item !== id));
     },
-    [clearAutoClose, spawnDynamicRipple]
+    [clearAutoClose, triggerShapeRipple]
   );
 
   const closeAll = useCallback(() => {
@@ -319,7 +308,7 @@ export function MicroGridHub() {
 
         let rippleHit = false;
         if (activeWave) {
-          const dist = Math.hypot(homeX + cellW / 2 - activeWave.x, homeY + cellH / 2 - activeWave.y);
+          const dist = Math.hypot(homeX + cellW / 2 - activeWave.cx, homeY + cellH / 2 - activeWave.cy);
           if (dist < activeWave.range) rippleHit = true;
         }
 
@@ -347,7 +336,8 @@ export function MicroGridHub() {
       const maxY = Math.max(margin, boxSize.height - cellH - margin);
       const expandedOnly = solidRects.filter((r) => r.isExpanded);
 
-      for (let pass = 0; pass < 10; pass++) {
+      // 7 fast relaxation passes
+      for (let pass = 0; pass < 7; pass++) {
         for (const cube of cubes) {
           const halfCubeW = (cellW * cube.currentScale) / 2;
           const halfCubeH = (cellH * cube.currentScale) / 2;
@@ -368,7 +358,6 @@ export function MicroGridHub() {
               }
               if (rect.isExpanded) {
                 cube.pushedByExpanded = true;
-                // Wider size range when squeezed around expanded cards (0.38 to 0.84)
                 const distRatio = Math.min(1, Math.hypot(dx, dy) / Math.hypot(rect.halfW, rect.halfH));
                 cube.currentScale = Math.max(0.38, Math.min(cube.baseScale, 0.38 + distRatio * 0.46));
                 cube.opacity = 0.68;
@@ -411,7 +400,6 @@ export function MicroGridHub() {
         }
       }
 
-      // Compute final rotation relative to the nearest EXPANDED box's current size & center
       for (const cube of cubes) {
         const movedDist = Math.hypot(cube.x - cube.homeX, cube.y - cube.homeY);
         if (movedDist < 2 && !cube.pushedByExpanded) continue;
@@ -430,7 +418,6 @@ export function MicroGridHub() {
         }
 
         if (nearestRect) {
-          // Tangential tilt relative to the expanded box's current center & size
           const rx = (ccx - nearestRect.cx) / nearestRect.halfW;
           const ry = (ccy - nearestRect.cy) / nearestRect.halfH;
           const influence = Math.max(0, 1 - bestDist / (Math.hypot(nearestRect.halfW, nearestRect.halfH) * 1.45));
@@ -454,10 +441,10 @@ export function MicroGridHub() {
     }));
 
     return { placedNodes: placed, fluidCubes: finalCubes };
-  }, [gridMetrics, expandedIds, boxSize.width, boxSize.height, activeWave]);
+  }, [gridMetrics, expandedIds, boxSize, activeWave]);
 
-  const openNode = (id: string, rx: number, ry: number) => {
-    spawnDynamicRipple(rx, ry);
+  const openNode = (id: string, x: number, y: number, w: number, h: number) => {
+    triggerShapeRipple(x, y, w, h);
     setExpandedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
     scheduleAutoClose(id);
   };
@@ -515,45 +502,15 @@ export function MicroGridHub() {
     return shimmerMode === 'pulse' ? 'border-[#7f1d1d] shimmer-pulse' : 'border-[#331619]';
   };
 
-  const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  const dateStr = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
   const { cellW, cellH, cols, rows } = gridMetrics;
 
   return (
     <div className="relative w-full h-screen overflow-hidden bg-[#050506] text-neutral-100 p-1.5 sm:p-2">
-      {/* Subtle SVG Metaball Lava Lamp (linear off-screen-to-off-screen drift; warps only when passing close) */}
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
-        <svg className="w-full h-full opacity-22" preserveAspectRatio="none">
-          <defs>
-            <filter id="lava-goo">
-              <feGaussianBlur in="SourceGraphic" stdDeviation="30" result="blur" />
-              <feColorMatrix
-                in="blur"
-                mode="matrix"
-                values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9"
-                result="goo"
-              />
-              <feGaussianBlur in="goo" stdDeviation="14" result="softGoo" />
-            </filter>
-            <radialGradient id="blob-crimson" cx="45%" cy="45%" r="55%">
-              <stop offset="0%" stopColor="#ff4d4d" stopOpacity="0.85" />
-              <stop offset="65%" stopColor="#7f1d1d" stopOpacity="0.5" />
-              <stop offset="100%" stopColor="#450a0a" stopOpacity="0" />
-            </radialGradient>
-            <radialGradient id="blob-rose" cx="50%" cy="50%" r="55%">
-              <stop offset="0%" stopColor="#e11d48" stopOpacity="0.75" />
-              <stop offset="70%" stopColor="#881337" stopOpacity="0.45" />
-              <stop offset="100%" stopColor="#4c0519" stopOpacity="0" />
-            </radialGradient>
-          </defs>
-          <g filter="url(#lava-goo)">
-            <circle cx="0%" cy="25%" r="15%" fill="url(#blob-crimson)" className="animate-lava-a" />
-            <circle cx="0%" cy="0%" r="13%" fill="url(#blob-rose)" className="animate-lava-b" />
-            <circle cx="0%" cy="0%" r="16%" fill="url(#blob-crimson)" className="animate-lava-c" />
-            <circle cx="0%" cy="0%" r="12%" fill="url(#blob-rose)" className="animate-lava-d" />
-          </g>
-        </svg>
-      </div>
+      {/* Lightweight 60fps Quarter-Res Lava Lamp */}
+      <LavaBackground />
+
+      {/* True Shape-Conforming Traveling Ripples */}
+      <RippleOverlay latestRipple={latestRipple} />
 
       {/* Border Switcher: Pulse vs Stealth */}
       {!gameMode && (
@@ -620,30 +577,6 @@ export function MicroGridHub() {
 
       {/* GPU-Accelerated Morphing & Fluid Canvas */}
       <div ref={containerRef} className="relative w-full h-full">
-        {/* Dynamic Randomized Ripples (Open & Close) */}
-        {ripples.map((r) => (
-          <div key={r.id} className="pointer-events-none">
-            {r.rings.map((ring, idx) => (
-              <div
-                key={idx}
-                style={
-                  {
-                    left: r.x,
-                    top: r.y,
-                    width: ring.sizePx,
-                    height: ring.sizePx,
-                    '--ripple-dur': `${ring.durMs}ms`,
-                    '--ripple-delay': `${ring.delayMs}ms`,
-                    '--ripple-scale': ring.scaleTo,
-                    '--ripple-alpha': ring.alpha,
-                  } as React.CSSProperties
-                }
-                className="absolute z-30 rounded-full border border-[#ff4d4d]/60 blur-[0.5px] animate-ripple-ring"
-              />
-            ))}
-          </div>
-        ))}
-
         {gameMode ? (
           <div
             style={{
@@ -674,7 +607,7 @@ export function MicroGridHub() {
           <>
             {/* Fluid Blank Cubes */}
             {fluidCubes.map((cube) => {
-              const scale = cube.rippleHit ? Math.min(1.04, cube.currentScale * 1.07) : cube.currentScale;
+              const scale = cube.rippleHit ? Math.min(1.04, cube.currentScale * 1.06) : cube.currentScale;
               return (
                 <div
                   key={`f-${cube.key}`}
@@ -697,7 +630,7 @@ export function MicroGridHub() {
                     }
                     className={`w-full h-full border rounded-[4px] animate-cube-sway transition-colors duration-300 ${
                       cube.rippleHit
-                        ? 'bg-gradient-to-br from-[#211013]/85 via-[#120b0d]/85 to-[#090708]/90 border-[#4a1c22]/75'
+                        ? 'bg-gradient-to-br from-[#1b0e11]/85 via-[#0f0a0c]/85 to-[#080607]/90 border-[#3c181e]/75'
                         : 'bg-gradient-to-br from-[#160c0e]/85 via-[#0c0a0c]/85 to-[#070607]/90 border-[#281518]/80'
                     } shadow-[inset_0_1px_0_rgba(255,255,255,0.025)]`}
                   />
@@ -771,7 +704,7 @@ export function MicroGridHub() {
                           d={d}
                           onMouseEnter={() => setHoveredId(node.id)}
                           onMouseLeave={() => setHoveredId(null)}
-                          onClick={() => openNode(node.id, left + bw / 2, top + bh / 2)}
+                          onClick={() => openNode(node.id, left, top, bw, bh)}
                           className="pointer-events-auto cursor-pointer transition-all duration-200"
                           fill={`url(#${gradId})`}
                           stroke={strokeColor}
@@ -840,7 +773,7 @@ export function MicroGridHub() {
                   }}
                   onClick={() => {
                     if (!isExpanded) {
-                      openNode(node.id, left + width / 2, top + height / 2);
+                      openNode(node.id, left, top, width, height);
                     }
                   }}
                   className={`absolute contain-layout transition-[left,top,width,height] duration-400 ease-[cubic-bezier(0.22,1,0.36,1)] ${
@@ -891,7 +824,7 @@ export function MicroGridHub() {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              closeNode(node.id, left + width / 2, top + height / 2);
+                              closeNode(node.id, left, top, width, height);
                             }}
                             className="p-1 rounded-lg text-neutral-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
                             aria-label={`Collapse ${node.label}`}
@@ -902,12 +835,7 @@ export function MicroGridHub() {
 
                         <div className="my-1.5 min-h-0 flex-1 flex items-center">
                           {node.kind === 'clock' ? (
-                            <div>
-                              <p className="font-mono text-lg sm:text-xl font-bold text-white leading-tight">
-                                {timeStr}
-                              </p>
-                              <p className="font-mono text-[10px] text-neutral-400">{dateStr}</p>
-                            </div>
+                            <LiveClockReadout />
                           ) : (
                             <p className="text-[11px] sm:text-xs text-neutral-300 leading-snug line-clamp-2">
                               {node.description}
