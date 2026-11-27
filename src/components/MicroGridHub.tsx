@@ -32,7 +32,7 @@ const STATUS_CYCLE = [
 
 const RIPPLE_SPEED = 0.65;
 const GAP = 5;
-const AUTO_CLOSE_MS = 10000;
+const AUTO_CLOSE_MS = 5000;
 
 /** Isolated clock so 1-second ticks never re-render the grid */
 function LiveClockReadout() {
@@ -136,6 +136,7 @@ export function MicroGridHub() {
 
   const [boxSize, setBoxSize] = useState({ width: 1200, height: 720 });
   const [expandedIds, setExpandedIds] = useState<string[]>([]);
+  const [hoverToOpen, setHoverToOpen] = useState(true);
   const [statusIdx, setStatusIdx] = useState(0);
 
   // Lights Out game mode
@@ -484,6 +485,23 @@ export function MicroGridHub() {
     <div className="relative w-full h-screen overflow-hidden bg-[#050506] text-neutral-100 p-1.5 sm:p-2">
       <LavaBackground />
 
+      {/* Bottom Toggle: Hover-to-Open vs Click-to-Open */}
+      {!gameMode && (
+        <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-50 flex items-center gap-1 p-1 rounded-full bg-[#0a090b]/90 backdrop-blur-xl border border-neutral-800/90 shadow-2xl">
+          <button
+            type="button"
+            onClick={() => setHoverToOpen((v) => !v)}
+            className={`px-3 py-1 rounded-full text-[11px] font-mono transition-all ${
+              hoverToOpen
+                ? 'bg-[#ff4d4d] text-white font-semibold shadow-sm'
+                : 'text-neutral-300 hover:text-white hover:bg-neutral-800/70'
+            }`}
+          >
+            {hoverToOpen ? 'Open: Hover' : 'Open: Click'}
+          </button>
+        </div>
+      )}
+
       {/* Collapse All Pill */}
       {!gameMode && expandedIds.length > 1 && (
         <div className="fixed top-3 right-3 z-50">
@@ -646,8 +664,15 @@ export function MicroGridHub() {
                         </defs>
                         <path
                           d={d}
-                          onClick={() => openNode(node, col, row)}
-                          className="pointer-events-auto cursor-pointer stroke-[#991b1b] group-hover:stroke-[#ff4d4d] transition-colors duration-200"
+                          onMouseEnter={() => {
+                            if (hoverToOpen) openNode(node, col, row);
+                          }}
+                          onClick={() => {
+                            if (!hoverToOpen) openNode(node, col, row);
+                          }}
+                          className={`pointer-events-auto cursor-pointer stroke-[#991b1b] transition-colors duration-200 ${
+                            hoverToOpen ? '' : 'group-hover:stroke-[#ff4d4d]'
+                          }`}
                           fill={`url(#${gradId})`}
                           strokeWidth="1.5"
                           strokeLinejoin="round"
@@ -666,7 +691,9 @@ export function MicroGridHub() {
                         <div className="flex items-center gap-2">
                           <NodeIcon
                             name={node.iconName}
-                            className="w-4 h-4 text-neutral-200 group-hover:text-[#ff4d4d] transition-colors"
+                            className={`w-4 h-4 text-neutral-200 transition-colors ${
+                              hoverToOpen ? '' : 'group-hover:text-[#ff4d4d]'
+                            }`}
                           />
                           <span className="font-mono text-[10px] tracking-wider text-neutral-300">
                             {node.shortCode}
@@ -675,9 +702,11 @@ export function MicroGridHub() {
                         <span className="w-1.5 h-1.5 rounded-full bg-[#ff4d4d]" />
                       </div>
 
-                      <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
-                        {node.label}
-                      </div>
+                      {!hoverToOpen && (
+                        <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
+                          {node.label}
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
@@ -771,13 +800,17 @@ export function MicroGridHub() {
                     } as React.CSSProperties
                   }
                   onMouseEnter={() => {
-                    if (isExpanded) clearAutoClose(node.id);
+                    if (isExpanded) {
+                      clearAutoClose(node.id);
+                    } else if (hoverToOpen) {
+                      openNode(node, col, row);
+                    }
                   }}
                   onMouseLeave={() => {
                     if (isExpanded) scheduleAutoClose(node, col, row);
                   }}
                   onClick={() => {
-                    if (!isExpanded) openNode(node, col, row);
+                    if (!isExpanded && !hoverToOpen) openNode(node, col, row);
                   }}
                   className={`group absolute contain-layout transition-[left,top,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                     isExpanded ? 'z-30' : 'z-20 cursor-pointer'
@@ -788,7 +821,11 @@ export function MicroGridHub() {
                       className={`w-full h-full rounded-[4px] border overflow-hidden transition-colors duration-200 ${
                         isExpanded
                           ? 'bg-gradient-to-br from-[#2a1014] via-[#150c0f] to-[#0b090b] border-[#ff4d4d] p-3 sm:p-3.5 flex flex-col justify-between shadow-[0_0_25px_rgba(255,77,77,0.18)]'
-                          : 'bg-gradient-to-br from-[#251013] via-[#140d10] to-[#0e0b0d] group-hover:from-[#361318] group-hover:to-[#160c0f] border-[#7f1d1d] shimmer-pulse group-hover:border-[#ff4d4d] flex items-center justify-center'
+                          : `bg-gradient-to-br from-[#251013] via-[#140d10] to-[#0e0b0d] border-[#7f1d1d] shimmer-pulse ${
+                              hoverToOpen
+                                ? ''
+                                : 'group-hover:from-[#361318] group-hover:to-[#160c0f] group-hover:border-[#ff4d4d]'
+                            } flex items-center justify-center`
                       }`}
                     >
                       {!isExpanded ? (
@@ -796,7 +833,9 @@ export function MicroGridHub() {
                           <div className="flex flex-col items-center justify-center gap-1 p-1 text-center">
                             <NodeIcon
                               name={node.iconName}
-                              className="w-4 h-4 text-neutral-200 group-hover:text-[#ff4d4d] transition-colors"
+                              className={`w-4 h-4 text-neutral-200 transition-colors ${
+                                hoverToOpen ? '' : 'group-hover:text-[#ff4d4d]'
+                              }`}
                             />
                             <span className="font-mono text-[9px] tracking-wider text-neutral-400">
                               {node.shape === '2x2' ? node.label : node.shortCode}
@@ -904,7 +943,7 @@ export function MicroGridHub() {
                     </div>
                   </div>
 
-                  {!isExpanded && (
+                  {!isExpanded && !hoverToOpen && (
                     <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
                       {node.label}
                     </div>
