@@ -208,22 +208,23 @@ export function MicroGridHub() {
       cubeInnerRefs.current.forEach((item, key) => {
         let boost = 0;
         for (const w of active) {
-          const progress = Math.max(0, (t - w.startTime) / w.duration);
+          const progress = Math.max(0, Math.min(1, (t - w.startTime) / w.duration));
           const waveR = (1 - Math.pow(1 - progress, 2)) * w.maxRadius;
           const dist = Math.hypot(item.cx - w.cx, item.cy - w.cy);
           const band = 72;
           const diff = Math.abs(dist - waveR);
           if (diff < band) {
-            const strength = (1 - diff / band) * (1 - progress * 0.75);
+            const fadeOut = Math.pow(1 - progress, 1.8);
+            const strength = (1 - diff / band) * fadeOut;
             if (strength > boost) boost = strength;
           }
         }
 
-        if (boost > 0.02) {
+        if (boost > 0.015) {
           const s = 1 + boost * 0.16;
           item.el.style.transform = `scale(${s.toFixed(3)})`;
-          item.el.style.borderColor = `rgba(255, 77, 77, ${(0.25 + boost * 0.65).toFixed(2)})`;
-          item.el.style.backgroundColor = `rgba(55, 16, 22, ${(0.45 + boost * 0.45).toFixed(2)})`;
+          item.el.style.borderColor = `rgba(255, 77, 77, ${(0.15 + boost * 0.7).toFixed(2)})`;
+          item.el.style.backgroundColor = `rgba(55, 16, 22, ${(boost * 0.85).toFixed(2)})`;
           nextActiveKeys.add(key);
         } else if (prevActiveKeys.has(key)) {
           item.el.style.transform = '';
