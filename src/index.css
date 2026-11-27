@@ -42,67 +42,67 @@
   will-change: transform;
 }
 
-/* Lava lamp drifting orbits for SVG metaballs */
-@keyframes lavaOrbitA {
-  0%, 100% {
-    transform: translate3d(0%, 0%, 0) scale(1);
+/* Lava lamp: linear on-screen / off-screen drifting trajectories */
+@keyframes lavaPassA {
+  0% {
+    transform: translate3d(-40vw, 15vh, 0) scale(0.95);
   }
-  50% {
-    transform: translate3d(26%, 18%, 0) scale(1.12);
-  }
-}
-
-@keyframes lavaOrbitB {
-  0%, 100% {
-    transform: translate3d(0%, 0%, 0) scale(1.06);
-  }
-  50% {
-    transform: translate3d(-24%, -16%, 0) scale(0.94);
+  100% {
+    transform: translate3d(140vw, -20vh, 0) scale(1.1);
   }
 }
 
-@keyframes lavaOrbitC {
-  0%, 100% {
-    transform: translate3d(0%, 0%, 0) scale(0.95);
+@keyframes lavaPassB {
+  0% {
+    transform: translate3d(135vw, 70vh, 0) scale(1.05);
   }
-  50% {
-    transform: translate3d(18%, -22%, 0) scale(1.15);
+  100% {
+    transform: translate3d(-45vw, 25vh, 0) scale(0.92);
   }
 }
 
-@keyframes lavaOrbitD {
-  0%, 100% {
-    transform: translate3d(0%, 0%, 0) scale(1);
+@keyframes lavaPassC {
+  0% {
+    transform: translate3d(20vw, -40vh, 0) scale(1);
   }
-  50% {
-    transform: translate3d(-18%, 20%, 0) scale(1.08);
+  100% {
+    transform: translate3d(75vw, 140vh, 0) scale(1.08);
+  }
+}
+
+@keyframes lavaPassD {
+  0% {
+    transform: translate3d(85vw, 135vh, 0) scale(0.9);
+  }
+  100% {
+    transform: translate3d(10vw, -45vh, 0) scale(1.05);
   }
 }
 
 .animate-lava-a {
-  animation: lavaOrbitA 14s ease-in-out infinite;
+  animation: lavaPassA 26s linear infinite;
 }
 
 .animate-lava-b {
-  animation: lavaOrbitB 17s ease-in-out infinite;
+  animation: lavaPassB 31s linear -9s infinite;
 }
 
 .animate-lava-c {
-  animation: lavaOrbitC 12s ease-in-out infinite;
+  animation: lavaPassC 24s linear -14s infinite;
 }
 
 .animate-lava-d {
-  animation: lavaOrbitD 19s ease-in-out infinite;
+  animation: lavaPassD 29s linear -5s infinite;
 }
 
-/* Multi-ring click ripple */
+/* Dynamic multi-ring click ripple */
 @keyframes rippleExpand {
   0% {
-    transform: translate(-50%, -50%) scale(0.1);
-    opacity: 0.85;
+    transform: translate(-50%, -50%) scale(0.12);
+    opacity: var(--ripple-alpha, 0.55);
   }
   100% {
-    transform: translate(-50%, -50%) scale(2.2);
+    transform: translate(-50%, -50%) scale(var(--ripple-scale, 1.8));
     opacity: 0;
   }
 }
@@ -111,7 +111,7 @@
   animation: rippleExpand var(--ripple-dur, 750ms) cubic-bezier(0.22, 1, 0.36, 1) var(--ripple-delay, 0ms) forwards;
 }
 
-/* Border shimmer modes */
+/* Border shimmer: Pulse */
 @keyframes borderPulse {
   0%, 100% {
     box-shadow: inset 0 1px 0 rgba(255, 120, 120, 0.14), 0 0 10px rgba(255, 77, 77, 0.08);
@@ -121,23 +121,8 @@
   }
 }
 
-@keyframes borderWave {
-  0%, 100% {
-    border-color: rgba(127, 29, 29, 0.55);
-    box-shadow: 0 0 8px rgba(255, 77, 77, 0.08);
-  }
-  50% {
-    border-color: rgba(255, 77, 77, 0.95);
-    box-shadow: 0 0 20px rgba(255, 77, 77, 0.32);
-  }
-}
-
 .shimmer-pulse {
   animation: borderPulse 3.2s ease-in-out infinite;
-}
-
-.shimmer-wave {
-  animation: borderWave 2.8s ease-in-out var(--shimmer-delay, 0s) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -146,8 +131,7 @@
   .animate-lava-b,
   .animate-lava-c,
   .animate-lava-d,
-  .shimmer-pulse,
-  .shimmer-wave {
+  .shimmer-pulse {
     animation: none;
   }
 }
