@@ -424,7 +424,8 @@ export function MicroGridHub() {
       const expandedOnly = solidRects.filter((r) => r.isExpanded);
 
       if (interactionMode === 'absorb') {
-        // Agar.io Absorb Mode: nearby cubes get pulled inward into the expanding box and shrink to 0
+        // Agar.io Absorb Mode: ONLY absorb cubes actually covered by the expanded box
+        // Outside cubes stay in place so no extra empty gap is created
         for (const cube of cubes) {
           const ccx = cube.x + cellW / 2;
           const ccy = cube.y + cellH / 2;
@@ -432,26 +433,14 @@ export function MicroGridHub() {
           for (const rect of expandedOnly) {
             const dx = rect.cx - ccx;
             const dy = rect.cy - ccy;
-            const insideOrNearX = Math.abs(dx) < rect.halfW + cellW * 0.7;
-            const insideOrNearY = Math.abs(dy) < rect.halfH + cellH * 0.7;
+            const isCovered = Math.abs(dx) < rect.halfW && Math.abs(dy) < rect.halfH;
 
-            if (insideOrNearX && insideOrNearY) {
-              const insideBox = Math.abs(dx) < rect.halfW && Math.abs(dy) < rect.halfH;
-              if (insideBox) {
-                // Absorbed directly into the expanding shape
-                cube.x += dx * 0.68;
-                cube.y += dy * 0.68;
-                cube.currentScale = 0.05;
-                cube.opacity = 0;
-                cube.rotDeg = (dx > 0 ? 1 : -1) * 28;
-              } else {
-                // Pulled slightly toward the perimeter like gravitational feeding
-                cube.x += dx * 0.22;
-                cube.y += dy * 0.22;
-                cube.currentScale = Math.max(0.32, cube.baseScale * 0.75);
-                cube.opacity = 0.72;
-                cube.rotDeg = (dx * dy > 0 ? 1 : -1) * 10;
-              }
+            if (isCovered) {
+              cube.x += dx * 0.68;
+              cube.y += dy * 0.68;
+              cube.currentScale = 0.05;
+              cube.opacity = 0;
+              cube.rotDeg = (dx > 0 ? 1 : -1) * 28;
             }
           }
         }
