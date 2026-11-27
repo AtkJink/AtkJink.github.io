@@ -1,19 +1,37 @@
 import { useState } from 'react';
-import { PRESETS, type PresetId } from './data/gridPresets';
-import { GridPlayground } from './components/GridPlayground';
-import { PresetSwitcher } from './components/PresetSwitcher';
+import { FeatureToggleBar, type FeatureFlags } from './components/FeatureToggleBar';
+import { MicroGridHub } from './components/MicroGridHub';
 
 export default function App() {
-  const [activeId, setActiveId] = useState<PresetId>('mosaic');
-  const activePreset = PRESETS.find((p) => p.id === activeId) ?? PRESETS[0];
+  const [features, setFeatures] = useState<FeatureFlags>({
+    cursorGlow: true,
+    hoverLabels: true,
+    tactileSound: true,
+    ambientPulse: true,
+    quickSearch: true,
+  });
+
+  const handleToggle = (key: keyof FeatureFlags) => {
+    setFeatures((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const handleSetAll = (enabled: boolean) => {
+    setFeatures({
+      cursorGlow: enabled,
+      hoverLabels: enabled,
+      tactileSound: enabled,
+      ambientPulse: enabled,
+      quickSearch: enabled,
+    });
+  };
 
   return (
-    <div className={`min-h-screen flex flex-col justify-center pb-24 transition-colors duration-300 ${activePreset.bgClass}`}>
-      <GridPlayground preset={activePreset} />
-      <PresetSwitcher
-        activeId={activeId}
-        onSelect={setActiveId}
-        activePreset={activePreset}
+    <div className="min-h-screen bg-[#050506] text-neutral-100">
+      <MicroGridHub features={features} />
+      <FeatureToggleBar
+        features={features}
+        onToggle={handleToggle}
+        onSetAll={handleSetAll}
       />
     </div>
   );
