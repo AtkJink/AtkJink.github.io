@@ -33,11 +33,8 @@ const STATUS_CYCLE = [
 ];
 
 type ShimmerMode = 'pulse' | 'stealth';
-
-const SHIMMER_LABELS: { id: ShimmerMode; label: string }[] = [
-  { id: 'pulse', label: 'Pulse' },
-  { id: 'stealth', label: 'Stealth' },
-];
+type RippleMode = 'lines' | 'cubes';
+type BoxInteractionMode = 'push' | 'absorb';
 
 /** Isolated clock so 1-second ticks never re-render the 200-cube grid */
 function LiveClockReadout() {
@@ -87,6 +84,14 @@ function NodeIcon({ name, className }: { name: MicroNode['iconName']; className?
   }
 }
 
+/** Non-patterned hash in [0, 1) so random cube sizes never form repeating stripes */
+function hash01(c: number, r: number): number {
+  let n = (c * 374761393 + r * 668265263) ^ 0x5bf03635;
+  n = (n ^ (n >>> 13)) * 1274126177;
+  n = n ^ (n >>> 16);
+  return (n >>> 0) / 4294967296;
+}
+
 interface PlacedNode {
   node: MicroNode;
   col: number;
@@ -107,7 +112,14 @@ interface FluidCube {
   opacity: number;
   swayDur: string;
   swayDelay: string;
-  rippleHit: boolean;
+}
+
+interface CubeWave {
+  cx: number;
+  cy: number;
+  startTime: number;
+  duration: number;
+  maxRadius: number;
 }
 
 const GAP = 5;
@@ -116,15 +128,23 @@ const AUTO_CLOSE_MS = 10000;
 export function MicroGridHub() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const autoCloseTimersRef = useRef<Map<string, number>>(new Map());
+  const cubeInnerRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const cubeWavesRef = useRef<CubeWave[]>([]);
+  const cubeWaveRafRef = useRef<number>(0);
 
   const [boxSize, setBoxSize] = useState({ width: 1200, height: 720 });
   const [expandedIds, setExpandedIds] = useState<string[]>([]);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+
+  // Toggleable design options
   const [shimmerMode, setShimmerMode] = useState<ShimmerMode>('pulse');
-  const [rippleSpeed, setRippleSpeed] = useState(1.0);
+  const [rippleMode, setRippleMode] = useState<RippleMode>('lines');
+  const [rippleSpeed, setRippleSpeed] = useState(0.65);
+  const [interactionMode, setInteractionMode] = useState<BoxInteractionMode>('push');
+  const [randomSizes, setRandomSizes] = useState(true);
+
   const [statusIdx, setStatusIdx] = useState(0);
   const [latestRipple, setLatestRipple] = useState<ShapeRippleEvent | null>(null);
-  const [activeWave, setActiveWave] = useState<{ cx: number; cy: number; range: number; tick: number } | null>(null);
 
   // Lights Out game mode
   const [gameMode, setGameMode] = useState(false);
@@ -149,6 +169,7 @@ export function MicroGridHub() {
     return () => {
       timers.forEach((t) => window.clearTimeout(t));
       timers.clear();
+      if (cubeWaveRafRef.current) cancelAnimationFrame(cubeWaveRafRef.current);
     };
   }, []);
 
@@ -181,37 +202,88 @@ export function MicroGridHub() {
     return { cols, rows, cellW, cellH };
   }, [boxSize]);
 
+  // 60fps zero-rerender wave loop when Ripple Mode === 'cubes'
+  const startCubeWaveLoop = useCallback(() => {
+    if (cubeWaveRafRef.current) return;
+
+    const tick = (t: number) => {
+      const active = cubeWavesRef.current.filter((w) => t - w.startTime < w.duration);
+      cubeWavesRef.current = active;
+
+      const { cellW, cellH } = gridMetrics;
+
+      cubeInnerRefs.current.forEach((el) => {
+        const homeX = Number(el.dataset.hx || 0);
+        const homeY = Number(el.dataset.hy || 0);
+        const cx = homeX + cellW / 2;
+        const cy = homeY + cellH / 2;
+
+        let boost = 0;
+        for (const w of active) {
+          const progress = Math.max(0, (t - w.startTime) / w.duration);
+          const waveR = (1 - Math.pow(1 - progress, 2)) * w.maxRadius;
+          const dist = Math.hypot(cx - w.cx, cy - w.cy);
+          const band = 72;
+          const diff = Math.abs(dist - waveR);
+          if (diff < band) {
+            const strength = (1 - diff / band) * (1 - progress * 0.75);
+            if (strength > boost) boost = strength;
+          }
+        }
+
+        if (boost > 0.02) {
+          const s = 1 + boost * 0.16;
+          el.style.transform = `scale(${s.toFixed(3)})`;
+          el.style.borderColor = `rgba(255, 77, 77, ${(0.25 + boost * 0.65).toFixed(2)})`;
+          el.style.backgroundColor = `rgba(55, 16, 22, ${(0.45 + boost * 0.45).toFixed(2)})`;
+        } else {
+          el.style.transform = '';
+          el.style.borderColor = '';
+          el.style.backgroundColor = '';
+        }
+      });
+
+      if (active.length > 0) {
+        cubeWaveRafRef.current = requestAnimationFrame(tick);
+      } else {
+        cubeWaveRafRef.current = 0;
+      }
+    };
+
+    cubeWaveRafRef.current = requestAnimationFrame(tick);
+  }, [gridMetrics]);
+
   const triggerShapeRipple = useCallback(
     (x: number, y: number, width: number, height: number, shape: TileShape | 'rect') => {
       const id = Date.now() + Math.random();
-      const rect = containerRef.current?.getBoundingClientRect();
-      const offsetX = rect?.left ?? 0;
-      const offsetY = rect?.top ?? 0;
-      const vx = x + offsetX;
-      const vy = y + offsetY;
-
-      setLatestRipple({
-        id,
-        x: vx,
-        y: vy,
-        width,
-        height,
-        shape,
-        cellW: gridMetrics.cellW,
-        cellH: gridMetrics.cellH,
-        gap: GAP,
-      });
-      setActiveWave({
-        cx: x + width / 2,
-        cy: y + height / 2,
-        range: 170 + Math.random() * 110,
-        tick: id,
-      });
-      window.setTimeout(() => {
-        setActiveWave((prev) => (prev?.tick === id ? null : prev));
-      }, 650);
+      if (rippleMode === 'lines') {
+        const rect = containerRef.current?.getBoundingClientRect();
+        const offsetX = rect?.left ?? 0;
+        const offsetY = rect?.top ?? 0;
+        setLatestRipple({
+          id,
+          x: x + offsetX,
+          y: y + offsetY,
+          width,
+          height,
+          shape,
+          cellW: gridMetrics.cellW,
+          cellH: gridMetrics.cellH,
+          gap: GAP,
+        });
+      } else {
+        const speed = Math.max(0.15, rippleSpeed);
+        cubeWavesRef.current.push({
+          cx: x + width / 2,
+          cy: y + height / 2,
+          startTime: performance.now(),
+          duration: 1350 / speed,
+          maxRadius: Math.max(boxSize.width, boxSize.height) * 0.55,
+        });
+        startCubeWaveLoop();
+      }
     },
-    [gridMetrics.cellW, gridMetrics.cellH]
+    [rippleMode, rippleSpeed, gridMetrics.cellW, gridMetrics.cellH, boxSize.width, boxSize.height, startCubeWaveLoop]
   );
 
   const closeNode = useCallback(
@@ -225,7 +297,6 @@ export function MicroGridHub() {
       const by = row * (cellH + GAP);
       const bWidth = bw * cellW + (bw - 1) * GAP;
       const bHeight = bh * cellH + (bh - 1) * GAP;
-      // On close: ripple from the original collapsed shape
       triggerShapeRipple(bx, by, bWidth, bHeight, node.shape);
       setExpandedIds((prev) => prev.filter((item) => item !== node.id));
     },
@@ -285,8 +356,8 @@ export function MicroGridHub() {
         solidRects.push({
           cx: left + width / 2,
           cy: top + height / 2,
-          halfW: width / 2 + cellW * 0.38,
-          halfH: height / 2 + cellH * 0.38,
+          halfW: width / 2 + (interactionMode === 'push' ? cellW * 0.38 : 0),
+          halfH: height / 2 + (interactionMode === 'push' ? cellH * 0.38 : 0),
           isExpanded: true,
         });
       } else {
@@ -318,7 +389,6 @@ export function MicroGridHub() {
       opacity: number;
       swayDur: string;
       swayDelay: string;
-      rippleHit: boolean;
       pushedByExpanded: boolean;
     }[] = [];
 
@@ -327,18 +397,11 @@ export function MicroGridHub() {
         const key = `${c}-${r}`;
         if (baseOccupied.has(key)) continue;
 
-        const seed = (c * 37 + r * 23) % 29;
-        const sizeRoll = seed % 7;
-        const baseScale = sizeRoll === 0 || sizeRoll === 4 ? 0.54 : sizeRoll === 2 ? 0.78 : 1;
+        const rnd = hash01(c, r);
+        const baseScale = randomSizes ? Number((0.44 + rnd * 0.56).toFixed(2)) : 1;
 
         const homeX = c * (cellW + GAP);
         const homeY = r * (cellH + GAP);
-
-        let rippleHit = false;
-        if (activeWave) {
-          const dist = Math.hypot(homeX + cellW / 2 - activeWave.cx, homeY + cellH / 2 - activeWave.cy);
-          if (dist < activeWave.range) rippleHit = true;
-        }
 
         cubes.push({
           key,
@@ -350,106 +413,143 @@ export function MicroGridHub() {
           baseScale,
           currentScale: baseScale,
           opacity: baseScale < 0.6 ? 0.78 : 1,
-          swayDur: `${3.6 + (seed % 5) * 0.45}s`,
-          swayDelay: `${-(seed * 0.32).toFixed(2)}s`,
-          rippleHit,
+          swayDur: `${3.6 + Math.floor(rnd * 5) * 0.45}s`,
+          swayDelay: `${-(rnd * 4.5).toFixed(2)}s`,
           pushedByExpanded: false,
         });
       }
     }
 
     if (expandedIds.length > 0) {
-      const margin = 4;
-      const maxX = Math.max(margin, boxSize.width - cellW - margin);
-      const maxY = Math.max(margin, boxSize.height - cellH - margin);
       const expandedOnly = solidRects.filter((r) => r.isExpanded);
 
-      // 7 fast relaxation passes
-      for (let pass = 0; pass < 7; pass++) {
+      if (interactionMode === 'absorb') {
+        // Agar.io Absorb Mode: nearby cubes get pulled inward into the expanding box and shrink to 0
         for (const cube of cubes) {
-          const halfCubeW = (cellW * cube.currentScale) / 2;
-          const halfCubeH = (cellH * cube.currentScale) / 2;
           const ccx = cube.x + cellW / 2;
           const ccy = cube.y + cellH / 2;
 
-          for (const rect of solidRects) {
-            const dx = ccx - rect.cx;
-            const dy = ccy - rect.cy;
-            const overlapX = rect.halfW + halfCubeW - Math.abs(dx);
-            const overlapY = rect.halfH + halfCubeH - Math.abs(dy);
+          for (const rect of expandedOnly) {
+            const dx = rect.cx - ccx;
+            const dy = rect.cy - ccy;
+            const insideOrNearX = Math.abs(dx) < rect.halfW + cellW * 0.7;
+            const insideOrNearY = Math.abs(dy) < rect.halfH + cellH * 0.7;
 
-            if (overlapX > 0 && overlapY > 0) {
-              if (overlapX < overlapY) {
-                cube.x += (dx >= 0 ? 1 : -1) * (overlapX + 1.5);
+            if (insideOrNearX && insideOrNearY) {
+              const insideBox = Math.abs(dx) < rect.halfW && Math.abs(dy) < rect.halfH;
+              if (insideBox) {
+                // Absorbed directly into the expanding shape
+                cube.x += dx * 0.68;
+                cube.y += dy * 0.68;
+                cube.currentScale = 0.05;
+                cube.opacity = 0;
+                cube.rotDeg = (dx > 0 ? 1 : -1) * 28;
               } else {
-                cube.y += (dy >= 0 ? 1 : -1) * (overlapY + 1.5);
-              }
-              if (rect.isExpanded) {
-                cube.pushedByExpanded = true;
-                const distRatio = Math.min(1, Math.hypot(dx, dy) / Math.hypot(rect.halfW, rect.halfH));
-                cube.currentScale = Math.max(0.38, Math.min(cube.baseScale, 0.38 + distRatio * 0.46));
-                cube.opacity = 0.68;
+                // Pulled slightly toward the perimeter like gravitational feeding
+                cube.x += dx * 0.22;
+                cube.y += dy * 0.22;
+                cube.currentScale = Math.max(0.32, cube.baseScale * 0.75);
+                cube.opacity = 0.72;
+                cube.rotDeg = (dx * dy > 0 ? 1 : -1) * 10;
               }
             }
           }
         }
+      } else {
+        // Push Mode: non-overlapping fluid repulsion with screen clamping
+        const margin = 4;
+        const maxX = Math.max(margin, boxSize.width - cellW - margin);
+        const maxY = Math.max(margin, boxSize.height - cellH - margin);
 
-        for (let i = 0; i < cubes.length; i++) {
-          const a = cubes[i];
-          const ra = (Math.min(cellW, cellH) * a.currentScale) / 2;
-          for (let j = i + 1; j < cubes.length; j++) {
-            const b = cubes[j];
-            const rb = (Math.min(cellW, cellH) * b.currentScale) / 2;
-            const minDist = ra + rb + 3;
+        for (let pass = 0; pass < 7; pass++) {
+          for (const cube of cubes) {
+            const halfCubeW = (cellW * cube.currentScale) / 2;
+            const halfCubeH = (cellH * cube.currentScale) / 2;
+            const ccx = cube.x + cellW / 2;
+            const ccy = cube.y + cellH / 2;
 
-            const dx = b.x - a.x;
-            const dy = b.y - a.y;
-            const distSq = dx * dx + dy * dy;
+            for (const rect of solidRects) {
+              const dx = ccx - rect.cx;
+              const dy = ccy - rect.cy;
+              const overlapX = rect.halfW + halfCubeW - Math.abs(dx);
+              const overlapY = rect.halfH + halfCubeH - Math.abs(dy);
 
-            if (distSq < minDist * minDist) {
-              const dist = Math.max(0.5, Math.sqrt(distSq));
-              const overlap = (minDist - dist) * 0.55;
-              const nx = dx / dist;
-              const ny = dy / dist;
-
-              a.x -= nx * overlap;
-              a.y -= ny * overlap;
-              b.x += nx * overlap;
-              b.y += ny * overlap;
+              if (overlapX > 0 && overlapY > 0) {
+                if (overlapX < overlapY) {
+                  cube.x += (dx >= 0 ? 1 : -1) * (overlapX + 1.5);
+                } else {
+                  cube.y += (dy >= 0 ? 1 : -1) * (overlapY + 1.5);
+                }
+                if (rect.isExpanded) {
+                  cube.pushedByExpanded = true;
+                  const distRatio = Math.min(1, Math.hypot(dx, dy) / Math.hypot(rect.halfW, rect.halfH));
+                  cube.currentScale = Math.max(0.38, Math.min(cube.baseScale, 0.38 + distRatio * 0.46));
+                  cube.opacity = 0.68;
+                }
+              }
             }
+          }
+
+          for (let i = 0; i < cubes.length; i++) {
+            const a = cubes[i];
+            const ra = (Math.min(cellW, cellH) * a.currentScale) / 2;
+            for (let j = i + 1; j < cubes.length; j++) {
+              const b = cubes[j];
+              const rb = (Math.min(cellW, cellH) * b.currentScale) / 2;
+              const minDist = ra + rb + 3;
+
+              const dx = b.x - a.x;
+              const dy = b.y - a.y;
+              const distSq = dx * dx + dy * dy;
+
+              if (distSq < minDist * minDist) {
+                const dist = Math.max(0.5, Math.sqrt(distSq));
+                const overlap = (minDist - dist) * 0.55;
+                const nx = dx / dist;
+                const ny = dy / dist;
+
+                a.x -= nx * overlap;
+                a.y -= ny * overlap;
+                b.x += nx * overlap;
+                b.y += ny * overlap;
+              }
+            }
+          }
+
+          for (const cube of cubes) {
+            if (cube.x < margin) cube.x = margin;
+            else if (cube.x > maxX) cube.x = maxX;
+            if (cube.y < margin) cube.y = margin;
+            else if (cube.y > maxY) cube.y = maxY;
           }
         }
 
         for (const cube of cubes) {
-          if (cube.x < margin) cube.x = margin;
-          else if (cube.x > maxX) cube.x = maxX;
-          if (cube.y < margin) cube.y = margin;
-          else if (cube.y > maxY) cube.y = maxY;
-        }
-      }
+          const movedDist = Math.hypot(cube.x - cube.homeX, cube.y - cube.homeY);
+          if (movedDist < 2 && !cube.pushedByExpanded) continue;
 
-      for (const cube of cubes) {
-        const movedDist = Math.hypot(cube.x - cube.homeX, cube.y - cube.homeY);
-        if (movedDist < 2 && !cube.pushedByExpanded) continue;
+          const ccx = cube.x + cellW / 2;
+          const ccy = cube.y + cellH / 2;
+          let nearestRect = expandedOnly[0];
+          let bestDist = Infinity;
 
-        const ccx = cube.x + cellW / 2;
-        const ccy = cube.y + cellH / 2;
-        let nearestRect = expandedOnly[0];
-        let bestDist = Infinity;
-
-        for (const rect of expandedOnly) {
-          const d = Math.hypot(ccx - rect.cx, ccy - rect.cy);
-          if (d < bestDist) {
-            bestDist = d;
-            nearestRect = rect;
+          for (const rect of expandedOnly) {
+            const d = Math.hypot(ccx - rect.cx, ccy - rect.cy);
+            if (d < bestDist) {
+              bestDist = d;
+              nearestRect = rect;
+            }
           }
-        }
 
-        if (nearestRect) {
-          const rx = (ccx - nearestRect.cx) / nearestRect.halfW;
-          const ry = (ccy - nearestRect.cy) / nearestRect.halfH;
-          const influence = Math.max(0, 1 - bestDist / (Math.hypot(nearestRect.halfW, nearestRect.halfH) * 1.45));
-          cube.rotDeg = Math.max(-26, Math.min(26, rx * ry * 32 * (0.4 + influence)));
+          if (nearestRect) {
+            const rx = (ccx - nearestRect.cx) / nearestRect.halfW;
+            const ry = (ccy - nearestRect.cy) / nearestRect.halfH;
+            const influence = Math.max(
+              0,
+              1 - bestDist / (Math.hypot(nearestRect.halfW, nearestRect.halfH) * 1.45)
+            );
+            cube.rotDeg = Math.max(-26, Math.min(26, rx * ry * 32 * (0.4 + influence)));
+          }
         }
       }
     }
@@ -465,11 +565,10 @@ export function MicroGridHub() {
       opacity: cube.opacity,
       swayDur: cube.swayDur,
       swayDelay: cube.swayDelay,
-      rippleHit: cube.rippleHit,
     }));
 
     return { placedNodes: placed, fluidCubes: finalCubes };
-  }, [gridMetrics, expandedIds, boxSize, activeWave]);
+  }, [gridMetrics, expandedIds, boxSize, interactionMode, randomSizes]);
 
   const openNode = (node: MicroNode, col: number, row: number) => {
     const { cols, rows, cellW, cellH } = gridMetrics;
@@ -486,7 +585,6 @@ export function MicroGridHub() {
     const padY = Math.min(16, cellH * 0.22);
     const ex = (eCol || col) * (cellW + GAP) + padX;
     const ey = (eRow || row) * (cellH + GAP) + padY;
-    // On open: ripple from the expanded opened shape
     triggerShapeRipple(ex, ey, rawW - padX * 2, rawH - padY * 2, 'rect');
     setExpandedIds((prev) => (prev.includes(node.id) ? prev : [...prev, node.id]));
     scheduleAutoClose(node.id);
@@ -549,53 +647,102 @@ export function MicroGridHub() {
 
   return (
     <div className="relative w-full h-screen overflow-hidden bg-[#050506] text-neutral-100 p-1.5 sm:p-2">
-      {/* Lightweight 60fps Quarter-Res Lava Lamp */}
       <LavaBackground />
 
-      {/* True Shape-Conforming Traveling Ripples */}
-      <RippleOverlay latestRipple={latestRipple} speedMultiplier={rippleSpeed} />
+      {rippleMode === 'lines' && (
+        <RippleOverlay latestRipple={latestRipple} speedMultiplier={rippleSpeed} />
+      )}
 
-      {/* Border Switcher & Ripple Speed Slider */}
+      {/* Bottom Controls: Border, Ripple Mode + Speed, Push/Absorb, Random Sizes */}
       {!gameMode && (
-        <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-50 flex flex-wrap items-center justify-center gap-2 p-1.5 px-2.5 rounded-full bg-[#0a090b]/90 backdrop-blur-xl border border-neutral-800/90 shadow-2xl">
-          <div className="flex items-center gap-1">
-            <span className="px-1.5 text-[10px] font-mono uppercase tracking-wider text-neutral-500 hidden sm:inline">
-              Border
-            </span>
-            {SHIMMER_LABELS.map((item) => {
-              const active = shimmerMode === item.id;
-              return (
+        <div className="fixed bottom-3 inset-x-0 z-50 px-3 flex justify-center pointer-events-none">
+          <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 p-1.5 px-3 rounded-2xl sm:rounded-full bg-[#0a090b]/90 backdrop-blur-xl border border-neutral-800/90 shadow-2xl">
+            {/* Border Mode */}
+            <div className="flex items-center gap-1">
+              {(['pulse', 'stealth'] as ShimmerMode[]).map((mode) => (
                 <button
-                  key={item.id}
+                  key={mode}
                   type="button"
-                  onClick={() => setShimmerMode(item.id)}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-mono transition-all ${
-                    active
-                      ? 'bg-[#ff4d4d] text-white font-semibold shadow-sm'
+                  onClick={() => setShimmerMode(mode)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-mono capitalize transition-all ${
+                    shimmerMode === mode
+                      ? 'bg-[#ff4d4d] text-white font-semibold'
                       : 'text-neutral-400 hover:text-white hover:bg-neutral-800/70'
                   }`}
                 >
-                  {item.label}
+                  {mode}
                 </button>
-              );
-            })}
+              ))}
+            </div>
+
+            <div className="w-px h-4 bg-neutral-800 hidden sm:block" />
+
+            {/* Ripple Mode + Speed */}
+            <div className="flex items-center gap-1.5">
+              {(['lines', 'cubes'] as RippleMode[]).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setRippleMode(mode)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-mono capitalize transition-all ${
+                    rippleMode === mode
+                      ? 'bg-[#ff4d4d]/20 text-[#ff4d4d] border border-[#ff4d4d]/40 font-semibold'
+                      : 'text-neutral-400 hover:text-white hover:bg-neutral-800/70 border border-transparent'
+                  }`}
+                >
+                  {mode}
+                </button>
+              ))}
+              <input
+                type="range"
+                min="0.15"
+                max="1.5"
+                step="0.05"
+                value={rippleSpeed}
+                onChange={(e) => setRippleSpeed(parseFloat(e.target.value))}
+                className="w-16 accent-[#ff4d4d] cursor-pointer"
+                title="Ripple speed"
+              />
+              <span className="w-8 font-mono text-[10px] text-neutral-300">
+                {rippleSpeed.toFixed(2)}x
+              </span>
+            </div>
+
+            <div className="w-px h-4 bg-neutral-800 hidden sm:block" />
+
+            {/* Push vs Agar.io Absorb */}
+            <div className="flex items-center gap-1">
+              {(['push', 'absorb'] as BoxInteractionMode[]).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setInteractionMode(mode)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-mono capitalize transition-all ${
+                    interactionMode === mode
+                      ? 'bg-neutral-100 text-neutral-950 font-semibold'
+                      : 'text-neutral-400 hover:text-white hover:bg-neutral-800/70'
+                  }`}
+                >
+                  {mode}
+                </button>
+              ))}
+            </div>
+
+            <div className="w-px h-4 bg-neutral-800 hidden sm:block" />
+
+            {/* Random Cube Sizes Toggle */}
+            <button
+              type="button"
+              onClick={() => setRandomSizes((v) => !v)}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-mono transition-all ${
+                randomSizes
+                  ? 'bg-[#ff4d4d]/20 text-[#ff4d4d] border border-[#ff4d4d]/40 font-semibold'
+                  : 'text-neutral-400 hover:text-white hover:bg-neutral-800/70 border border-transparent'
+              }`}
+            >
+              {randomSizes ? 'Random Sizes' : 'Uniform'}
+            </button>
           </div>
-
-          <div className="w-px h-4 bg-neutral-800" />
-
-          <label className="flex items-center gap-2 px-1.5 text-[10px] font-mono text-neutral-400">
-            <span className="uppercase tracking-wider text-neutral-500">Ripple</span>
-            <input
-              type="range"
-              min="0.15"
-              max="1.5"
-              step="0.05"
-              value={rippleSpeed}
-              onChange={(e) => setRippleSpeed(parseFloat(e.target.value))}
-              className="w-20 accent-[#ff4d4d] cursor-pointer"
-            />
-            <span className="w-8 text-right text-neutral-200">{rippleSpeed.toFixed(2)}x</span>
-          </label>
         </div>
       )}
 
@@ -667,37 +814,36 @@ export function MicroGridHub() {
         ) : (
           <>
             {/* Fluid Blank Cubes */}
-            {fluidCubes.map((cube) => {
-              const scale = cube.rippleHit ? Math.min(1.04, cube.currentScale * 1.06) : cube.currentScale;
-              return (
+            {fluidCubes.map((cube) => (
+              <div
+                key={`f-${cube.key}`}
+                style={{
+                  left: cube.homeX,
+                  top: cube.homeY,
+                  width: cellW,
+                  height: cellH,
+                  opacity: cube.opacity,
+                  transform: `translate3d(${cube.dx.toFixed(1)}px, ${cube.dy.toFixed(1)}px, 0) rotate(${cube.rotDeg.toFixed(1)}deg) scale(${cube.currentScale.toFixed(3)})`,
+                }}
+                className="absolute z-10 will-change-transform transition-[transform,opacity] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              >
                 <div
-                  key={`f-${cube.key}`}
-                  style={{
-                    left: cube.homeX,
-                    top: cube.homeY,
-                    width: cellW,
-                    height: cellH,
-                    opacity: cube.opacity,
-                    transform: `translate3d(${cube.dx.toFixed(1)}px, ${cube.dy.toFixed(1)}px, 0) rotate(${cube.rotDeg.toFixed(1)}deg) scale(${scale.toFixed(3)})`,
+                  ref={(el) => {
+                    if (el) cubeInnerRefs.current.set(cube.key, el);
+                    else cubeInnerRefs.current.delete(cube.key);
                   }}
-                  className="absolute z-10 will-change-transform transition-[transform,opacity] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
-                >
-                  <div
-                    style={
-                      {
-                        '--sway-dur': cube.swayDur,
-                        '--sway-delay': cube.swayDelay,
-                      } as React.CSSProperties
-                    }
-                    className={`w-full h-full border rounded-[4px] animate-cube-sway transition-colors duration-300 ${
-                      cube.rippleHit
-                        ? 'bg-gradient-to-br from-[#1b0e11]/85 via-[#0f0a0c]/85 to-[#080607]/90 border-[#3c181e]/75'
-                        : 'bg-gradient-to-br from-[#160c0e]/85 via-[#0c0a0c]/85 to-[#070607]/90 border-[#281518]/80'
-                    } shadow-[inset_0_1px_0_rgba(255,255,255,0.025)]`}
-                  />
-                </div>
-              );
-            })}
+                  data-hx={cube.homeX}
+                  data-hy={cube.homeY}
+                  style={
+                    {
+                      '--sway-dur': cube.swayDur,
+                      '--sway-delay': cube.swayDelay,
+                    } as React.CSSProperties
+                  }
+                  className="w-full h-full border rounded-[4px] animate-cube-sway transition-colors duration-150 bg-gradient-to-br from-[#160c0e]/85 via-[#0c0a0c]/85 to-[#070607]/90 border-[#281518]/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.025)]"
+                />
+              </div>
+            ))}
 
             {/* Morphing Clickable Shapes */}
             {placedNodes.map(({ node, col, row, w, h, isExpanded }, idx) => {
