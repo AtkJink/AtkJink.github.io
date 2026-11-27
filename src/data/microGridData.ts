@@ -38,7 +38,7 @@ export const MICRO_NODES: MicroNode[] = [
     shortCode: 'AJ',
     subtitle: 'Personal Web Hub',
     description:
-      'A minimal, grid-first launchpad for my projects, socials, and experiments. Click any shape to expand it.',
+      'A minimal, grid-first launchpad for my projects, socials, and experiments. Click any shape to morph it open.',
     shape: '2x2',
     expandCols: 4,
     expandRows: 3,
@@ -61,7 +61,7 @@ export const MICRO_NODES: MicroNode[] = [
     ry: 0.14,
     iconName: 'folder',
     subLinks: [
-      { label: 'All Repositories', url: 'https://github.com/AtkJink?tab=repositories', tag: 'GitHub' },
+      { label: 'All Repos', url: 'https://github.com/AtkJink?tab=repositories', tag: 'GitHub' },
       { label: 'Hub Source', url: 'https://github.com/AtkJink/AtkJink.github.io', tag: 'Repo' },
     ],
   },
@@ -73,7 +73,7 @@ export const MICRO_NODES: MicroNode[] = [
     subtitle: 'Live Clock',
     description: 'Current local time and date.',
     shape: '2x1',
-    expandCols: 3,
+    expandCols: 4,
     expandRows: 2,
     rx: 0.74,
     ry: 0.1,
@@ -85,10 +85,10 @@ export const MICRO_NODES: MicroNode[] = [
     label: 'Status',
     shortCode: 'STS',
     subtitle: 'Designing v2',
-    description: 'Click inside to cycle through current activity statuses.',
+    description: 'Cycle through current activity statuses.',
     shape: '1x1',
-    expandCols: 3,
-    expandRows: 2,
+    expandCols: 4,
+    expandRows: 3,
     rx: 0.88,
     ry: 0.34,
     iconName: 'sparkles',
@@ -102,8 +102,8 @@ export const MICRO_NODES: MicroNode[] = [
     description: 'Code repositories, commits, and open-source work.',
     url: 'https://github.com/AtkJink',
     shape: '1x2',
-    expandCols: 3,
-    expandRows: 2,
+    expandCols: 4,
+    expandRows: 3,
     rx: 0.1,
     ry: 0.5,
     iconName: 'code',
@@ -117,8 +117,8 @@ export const MICRO_NODES: MicroNode[] = [
     description: 'Channel uploads, playlists, and video projects.',
     url: 'https://youtube.com',
     shape: '2x1',
-    expandCols: 3,
-    expandRows: 2,
+    expandCols: 4,
+    expandRows: 3,
     rx: 0.64,
     ry: 0.48,
     iconName: 'play',
@@ -132,8 +132,8 @@ export const MICRO_NODES: MicroNode[] = [
     description: 'Hangout server and direct contact.',
     url: 'https://discord.com',
     shape: '1x1',
-    expandCols: 3,
-    expandRows: 2,
+    expandCols: 4,
+    expandRows: 3,
     rx: 0.25,
     ry: 0.74,
     iconName: 'discord',
@@ -147,8 +147,8 @@ export const MICRO_NODES: MicroNode[] = [
     description: 'Curated playlists and what I listen to while building.',
     url: 'https://open.spotify.com',
     shape: 'L-br',
-    expandCols: 3,
-    expandRows: 2,
+    expandCols: 4,
+    expandRows: 3,
     rx: 0.44,
     ry: 0.7,
     iconName: 'music',
@@ -162,8 +162,8 @@ export const MICRO_NODES: MicroNode[] = [
     description: 'Games I play, stats, and community profiles.',
     url: 'https://store.steampowered.com',
     shape: '1x1',
-    expandCols: 3,
-    expandRows: 2,
+    expandCols: 4,
+    expandRows: 3,
     rx: 0.66,
     ry: 0.76,
     iconName: 'gamepad',
@@ -177,8 +177,8 @@ export const MICRO_NODES: MicroNode[] = [
     description: "w1ll0w's personal site, tools, and browser arcade.",
     url: 'https://zedf.co.uk/',
     shape: '1x1',
-    expandCols: 3,
-    expandRows: 2,
+    expandCols: 4,
+    expandRows: 3,
     rx: 0.84,
     ry: 0.6,
     iconName: 'compass',
@@ -189,10 +189,10 @@ export const MICRO_NODES: MicroNode[] = [
     label: 'Lights Out',
     shortCode: 'LO',
     subtitle: 'Grid Puzzle',
-    description: 'Turn the entire background grid into a playable Lights Out puzzle.',
+    description: 'Turn the background grid into a playable Lights Out puzzle.',
     shape: '1x1',
-    expandCols: 3,
-    expandRows: 2,
+    expandCols: 4,
+    expandRows: 3,
     rx: 0.88,
     ry: 0.82,
     iconName: 'grid',
@@ -215,10 +215,6 @@ export function getShapeBaseSpan(shape: TileShape): { w: number; h: number } {
   }
 }
 
-/**
- * Returns the exact relative cell offsets occupied by a shape.
- * L-shapes occupy 3 of 4 cells in a 2x2 box, leaving 1 corner for a real filler cube.
- */
 export function getShapeOccupiedOffsets(
   shape: TileShape,
   isExpanded: boolean,
@@ -237,14 +233,12 @@ export function getShapeOccupiedOffsets(
 
   switch (shape) {
     case 'L-bl':
-      // Bottom-left L: (0,0), (0,1), (1,1) — leaves (1,0) open
       return [
         [0, 0],
         [0, 1],
         [1, 1],
       ];
     case 'L-br':
-      // Bottom-right L: (1,0), (0,1), (1,1) — leaves (0,0) open
       return [
         [1, 0],
         [0, 1],
