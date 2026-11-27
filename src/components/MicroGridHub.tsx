@@ -20,10 +20,8 @@ import {
   getShapeOccupiedOffsets,
   MICRO_NODES,
   type MicroNode,
-  type TileShape,
 } from '../data/microGridData';
 import { LavaBackground } from './LavaBackground';
-import { RippleOverlay, type ShapeRippleEvent } from './RippleOverlay';
 
 const STATUS_CYCLE = [
   'Designing v2',
@@ -32,11 +30,11 @@ const STATUS_CYCLE = [
   'AFK / Gaming',
 ];
 
-type ShimmerMode = 'pulse' | 'stealth';
-type RippleMode = 'lines' | 'cubes';
-type BoxInteractionMode = 'push' | 'absorb';
+const RIPPLE_SPEED = 0.65;
+const GAP = 5;
+const AUTO_CLOSE_MS = 10000;
 
-/** Isolated clock so 1-second ticks never re-render the 200-cube grid */
+/** Isolated clock so 1-second ticks never re-render the grid */
 function LiveClockReadout() {
   const [now, setNow] = useState(() => new Date());
 
@@ -122,9 +120,6 @@ interface CubeWave {
   maxRadius: number;
 }
 
-const GAP = 5;
-const AUTO_CLOSE_MS = 10000;
-
 export function MicroGridHub() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const autoCloseTimersRef = useRef<Map<string, number>>(new Map());
@@ -135,16 +130,7 @@ export function MicroGridHub() {
   const [boxSize, setBoxSize] = useState({ width: 1200, height: 720 });
   const [expandedIds, setExpandedIds] = useState<string[]>([]);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
-
-  // Toggleable design options
-  const [shimmerMode, setShimmerMode] = useState<ShimmerMode>('pulse');
-  const [rippleMode, setRippleMode] = useState<RippleMode>('lines');
-  const [rippleSpeed, setRippleSpeed] = useState(0.65);
-  const [interactionMode, setInteractionMode] = useState<BoxInteractionMode>('push');
-  const [randomSizes, setRandomSizes] = useState(true);
-
   const [statusIdx, setStatusIdx] = useState(0);
-  const [latestRipple, setLatestRipple] = useState<ShapeRippleEvent | null>(null);
 
   // Lights Out game mode
   const [gameMode, setGameMode] = useState(false);
@@ -202,7 +188,7 @@ export function MicroGridHub() {
     return { cols, rows, cellW, cellH };
   }, [boxSize]);
 
-  // 60fps zero-rerender wave loop when Ripple Mode === 'cubes'
+  // 60fps zero-rerender wave loop through filler cubes
   const startCubeWaveLoop = useCallback(() => {
     if (cubeWaveRafRef.current) return;
 
@@ -253,37 +239,18 @@ export function MicroGridHub() {
     cubeWaveRafRef.current = requestAnimationFrame(tick);
   }, [gridMetrics]);
 
-  const triggerShapeRipple = useCallback(
-    (x: number, y: number, width: number, height: number, shape: TileShape | 'rect') => {
-      const id = Date.now() + Math.random();
-      if (rippleMode === 'lines') {
-        const rect = containerRef.current?.getBoundingClientRect();
-        const offsetX = rect?.left ?? 0;
-        const offsetY = rect?.top ?? 0;
-        setLatestRipple({
-          id,
-          x: x + offsetX,
-          y: y + offsetY,
-          width,
-          height,
-          shape,
-          cellW: gridMetrics.cellW,
-          cellH: gridMetrics.cellH,
-          gap: GAP,
-        });
-      } else {
-        const speed = Math.max(0.15, rippleSpeed);
-        cubeWavesRef.current.push({
-          cx: x + width / 2,
-          cy: y + height / 2,
-          startTime: performance.now(),
-          duration: 1350 / speed,
-          maxRadius: Math.max(boxSize.width, boxSize.height) * 0.55,
-        });
-        startCubeWaveLoop();
-      }
+  const triggerCubeRipple = useCallback(
+    (x: number, y: number, width: number, height: number) => {
+      cubeWavesRef.current.push({
+        cx: x + width / 2,
+        cy: y + height / 2,
+        startTime: performance.now(),
+        duration: 1350 / RIPPLE_SPEED,
+        maxRadius: Math.max(boxSize.width, boxSize.height) * 0.55,
+      });
+      startCubeWaveLoop();
     },
-    [rippleMode, rippleSpeed, gridMetrics.cellW, gridMetrics.cellH, boxSize.width, boxSize.height, startCubeWaveLoop]
+    [boxSize.width, boxSize.height, startCubeWaveLoop]
   );
 
   const closeNode = useCallback(
@@ -297,10 +264,10 @@ export function MicroGridHub() {
       const by = row * (cellH + GAP);
       const bWidth = bw * cellW + (bw - 1) * GAP;
       const bHeight = bh * cellH + (bh - 1) * GAP;
-      triggerShapeRipple(bx, by, bWidth, bHeight, node.shape);
+      triggerCubeRipple(bx, by, bWidth, bHeight);
       setExpandedIds((prev) => prev.filter((item) => item !== node.id));
     },
-    [clearAutoClose, gridMetrics, triggerShapeRipple]
+    [clearAutoClose, gridMetrics, triggerCubeRipple]
   );
 
   const closeAll = useCallback(() => {
@@ -324,12 +291,11 @@ export function MicroGridHub() {
     const baseOccupied = new Set<string>();
     const placed: PlacedNode[] = [];
 
-    const solidRects: {
+    const expandedRects: {
       cx: number;
       cy: number;
       halfW: number;
       halfH: number;
-      isExpanded: boolean;
     }[] = [];
 
     for (const node of MICRO_NODES) {
@@ -353,25 +319,12 @@ export function MicroGridHub() {
         const top = row * (cellH + GAP);
         const width = w * cellW + (w - 1) * GAP;
         const height = h * cellH + (h - 1) * GAP;
-        solidRects.push({
+        expandedRects.push({
           cx: left + width / 2,
           cy: top + height / 2,
-          halfW: width / 2 + (interactionMode === 'push' ? cellW * 0.38 : 0),
-          halfH: height / 2 + (interactionMode === 'push' ? cellH * 0.38 : 0),
-          isExpanded: true,
+          halfW: width / 2,
+          halfH: height / 2,
         });
-      } else {
-        for (const [dx, dy] of baseOffsets) {
-          const cx = (col + dx) * (cellW + GAP) + cellW / 2;
-          const cy = (row + dy) * (cellH + GAP) + cellH / 2;
-          solidRects.push({
-            cx,
-            cy,
-            halfW: cellW / 2 + 2,
-            halfH: cellH / 2 + 2,
-            isExpanded: false,
-          });
-        }
       }
 
       placed.push({ node, col, row, w, h, isExpanded });
@@ -389,7 +342,6 @@ export function MicroGridHub() {
       opacity: number;
       swayDur: string;
       swayDelay: string;
-      pushedByExpanded: boolean;
     }[] = [];
 
     for (let r = 0; r < rows; r++) {
@@ -398,8 +350,7 @@ export function MicroGridHub() {
         if (baseOccupied.has(key)) continue;
 
         const rnd = hash01(c, r);
-        const baseScale = randomSizes ? Number((0.44 + rnd * 0.56).toFixed(2)) : 1;
-
+        const baseScale = Number((0.44 + rnd * 0.56).toFixed(2));
         const homeX = c * (cellW + GAP);
         const homeY = r * (cellH + GAP);
 
@@ -415,129 +366,25 @@ export function MicroGridHub() {
           opacity: baseScale < 0.6 ? 0.78 : 1,
           swayDur: `${3.6 + Math.floor(rnd * 5) * 0.45}s`,
           swayDelay: `${-(rnd * 4.5).toFixed(2)}s`,
-          pushedByExpanded: false,
         });
       }
     }
 
-    if (expandedIds.length > 0) {
-      const expandedOnly = solidRects.filter((r) => r.isExpanded);
+    // Agar.io Absorb Mode: ONLY absorb cubes covered by the expanded box
+    if (expandedRects.length > 0) {
+      for (const cube of cubes) {
+        const ccx = cube.x + cellW / 2;
+        const ccy = cube.y + cellH / 2;
 
-      if (interactionMode === 'absorb') {
-        // Agar.io Absorb Mode: ONLY absorb cubes actually covered by the expanded box
-        // Outside cubes stay in place so no extra empty gap is created
-        for (const cube of cubes) {
-          const ccx = cube.x + cellW / 2;
-          const ccy = cube.y + cellH / 2;
-
-          for (const rect of expandedOnly) {
-            const dx = rect.cx - ccx;
-            const dy = rect.cy - ccy;
-            const isCovered = Math.abs(dx) < rect.halfW && Math.abs(dy) < rect.halfH;
-
-            if (isCovered) {
-              cube.x += dx * 0.68;
-              cube.y += dy * 0.68;
-              cube.currentScale = 0.05;
-              cube.opacity = 0;
-              cube.rotDeg = (dx > 0 ? 1 : -1) * 28;
-            }
-          }
-        }
-      } else {
-        // Push Mode: non-overlapping fluid repulsion with screen clamping
-        const margin = 4;
-        const maxX = Math.max(margin, boxSize.width - cellW - margin);
-        const maxY = Math.max(margin, boxSize.height - cellH - margin);
-
-        for (let pass = 0; pass < 7; pass++) {
-          for (const cube of cubes) {
-            const halfCubeW = (cellW * cube.currentScale) / 2;
-            const halfCubeH = (cellH * cube.currentScale) / 2;
-            const ccx = cube.x + cellW / 2;
-            const ccy = cube.y + cellH / 2;
-
-            for (const rect of solidRects) {
-              const dx = ccx - rect.cx;
-              const dy = ccy - rect.cy;
-              const overlapX = rect.halfW + halfCubeW - Math.abs(dx);
-              const overlapY = rect.halfH + halfCubeH - Math.abs(dy);
-
-              if (overlapX > 0 && overlapY > 0) {
-                if (overlapX < overlapY) {
-                  cube.x += (dx >= 0 ? 1 : -1) * (overlapX + 1.5);
-                } else {
-                  cube.y += (dy >= 0 ? 1 : -1) * (overlapY + 1.5);
-                }
-                if (rect.isExpanded) {
-                  cube.pushedByExpanded = true;
-                  const distRatio = Math.min(1, Math.hypot(dx, dy) / Math.hypot(rect.halfW, rect.halfH));
-                  cube.currentScale = Math.max(0.38, Math.min(cube.baseScale, 0.38 + distRatio * 0.46));
-                  cube.opacity = 0.68;
-                }
-              }
-            }
-          }
-
-          for (let i = 0; i < cubes.length; i++) {
-            const a = cubes[i];
-            const ra = (Math.min(cellW, cellH) * a.currentScale) / 2;
-            for (let j = i + 1; j < cubes.length; j++) {
-              const b = cubes[j];
-              const rb = (Math.min(cellW, cellH) * b.currentScale) / 2;
-              const minDist = ra + rb + 3;
-
-              const dx = b.x - a.x;
-              const dy = b.y - a.y;
-              const distSq = dx * dx + dy * dy;
-
-              if (distSq < minDist * minDist) {
-                const dist = Math.max(0.5, Math.sqrt(distSq));
-                const overlap = (minDist - dist) * 0.55;
-                const nx = dx / dist;
-                const ny = dy / dist;
-
-                a.x -= nx * overlap;
-                a.y -= ny * overlap;
-                b.x += nx * overlap;
-                b.y += ny * overlap;
-              }
-            }
-          }
-
-          for (const cube of cubes) {
-            if (cube.x < margin) cube.x = margin;
-            else if (cube.x > maxX) cube.x = maxX;
-            if (cube.y < margin) cube.y = margin;
-            else if (cube.y > maxY) cube.y = maxY;
-          }
-        }
-
-        for (const cube of cubes) {
-          const movedDist = Math.hypot(cube.x - cube.homeX, cube.y - cube.homeY);
-          if (movedDist < 2 && !cube.pushedByExpanded) continue;
-
-          const ccx = cube.x + cellW / 2;
-          const ccy = cube.y + cellH / 2;
-          let nearestRect = expandedOnly[0];
-          let bestDist = Infinity;
-
-          for (const rect of expandedOnly) {
-            const d = Math.hypot(ccx - rect.cx, ccy - rect.cy);
-            if (d < bestDist) {
-              bestDist = d;
-              nearestRect = rect;
-            }
-          }
-
-          if (nearestRect) {
-            const rx = (ccx - nearestRect.cx) / nearestRect.halfW;
-            const ry = (ccy - nearestRect.cy) / nearestRect.halfH;
-            const influence = Math.max(
-              0,
-              1 - bestDist / (Math.hypot(nearestRect.halfW, nearestRect.halfH) * 1.45)
-            );
-            cube.rotDeg = Math.max(-26, Math.min(26, rx * ry * 32 * (0.4 + influence)));
+        for (const rect of expandedRects) {
+          const dx = rect.cx - ccx;
+          const dy = rect.cy - ccy;
+          if (Math.abs(dx) < rect.halfW && Math.abs(dy) < rect.halfH) {
+            cube.x += dx * 0.68;
+            cube.y += dy * 0.68;
+            cube.currentScale = 0.05;
+            cube.opacity = 0;
+            cube.rotDeg = (dx > 0 ? 1 : -1) * 28;
           }
         }
       }
@@ -557,7 +404,7 @@ export function MicroGridHub() {
     }));
 
     return { placedNodes: placed, fluidCubes: finalCubes };
-  }, [gridMetrics, expandedIds, boxSize, interactionMode, randomSizes]);
+  }, [gridMetrics, expandedIds]);
 
   const openNode = (node: MicroNode, col: number, row: number) => {
     const { cols, rows, cellW, cellH } = gridMetrics;
@@ -574,7 +421,7 @@ export function MicroGridHub() {
     const padY = Math.min(16, cellH * 0.22);
     const ex = (eCol || col) * (cellW + GAP) + padX;
     const ey = (eRow || row) * (cellH + GAP) + padY;
-    triggerShapeRipple(ex, ey, rawW - padX * 2, rawH - padY * 2, 'rect');
+    triggerCubeRipple(ex, ey, rawW - padX * 2, rawH - padY * 2);
     setExpandedIds((prev) => (prev.includes(node.id) ? prev : [...prev, node.id]));
     scheduleAutoClose(node.id);
   };
@@ -627,113 +474,11 @@ export function MicroGridHub() {
     });
   };
 
-  const getShimmerClasses = (isHovered: boolean) => {
-    if (isHovered) return 'border-[#ff4d4d] shadow-[0_0_24px_rgba(255,77,77,0.38)]';
-    return shimmerMode === 'pulse' ? 'border-[#7f1d1d] shimmer-pulse' : 'border-[#331619]';
-  };
-
   const { cellW, cellH, cols, rows } = gridMetrics;
 
   return (
     <div className="relative w-full h-screen overflow-hidden bg-[#050506] text-neutral-100 p-1.5 sm:p-2">
       <LavaBackground />
-
-      {rippleMode === 'lines' && (
-        <RippleOverlay latestRipple={latestRipple} speedMultiplier={rippleSpeed} />
-      )}
-
-      {/* Bottom Controls: Border, Ripple Mode + Speed, Push/Absorb, Random Sizes */}
-      {!gameMode && (
-        <div className="fixed bottom-3 inset-x-0 z-50 px-3 flex justify-center pointer-events-none">
-          <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 p-1.5 px-3 rounded-2xl sm:rounded-full bg-[#0a090b]/90 backdrop-blur-xl border border-neutral-800/90 shadow-2xl">
-            {/* Border Mode */}
-            <div className="flex items-center gap-1">
-              {(['pulse', 'stealth'] as ShimmerMode[]).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setShimmerMode(mode)}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-mono capitalize transition-all ${
-                    shimmerMode === mode
-                      ? 'bg-[#ff4d4d] text-white font-semibold'
-                      : 'text-neutral-400 hover:text-white hover:bg-neutral-800/70'
-                  }`}
-                >
-                  {mode}
-                </button>
-              ))}
-            </div>
-
-            <div className="w-px h-4 bg-neutral-800 hidden sm:block" />
-
-            {/* Ripple Mode + Speed */}
-            <div className="flex items-center gap-1.5">
-              {(['lines', 'cubes'] as RippleMode[]).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setRippleMode(mode)}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-mono capitalize transition-all ${
-                    rippleMode === mode
-                      ? 'bg-[#ff4d4d]/20 text-[#ff4d4d] border border-[#ff4d4d]/40 font-semibold'
-                      : 'text-neutral-400 hover:text-white hover:bg-neutral-800/70 border border-transparent'
-                  }`}
-                >
-                  {mode}
-                </button>
-              ))}
-              <input
-                type="range"
-                min="0.15"
-                max="1.5"
-                step="0.05"
-                value={rippleSpeed}
-                onChange={(e) => setRippleSpeed(parseFloat(e.target.value))}
-                className="w-16 accent-[#ff4d4d] cursor-pointer"
-                title="Ripple speed"
-              />
-              <span className="w-8 font-mono text-[10px] text-neutral-300">
-                {rippleSpeed.toFixed(2)}x
-              </span>
-            </div>
-
-            <div className="w-px h-4 bg-neutral-800 hidden sm:block" />
-
-            {/* Push vs Agar.io Absorb */}
-            <div className="flex items-center gap-1">
-              {(['push', 'absorb'] as BoxInteractionMode[]).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setInteractionMode(mode)}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-mono capitalize transition-all ${
-                    interactionMode === mode
-                      ? 'bg-neutral-100 text-neutral-950 font-semibold'
-                      : 'text-neutral-400 hover:text-white hover:bg-neutral-800/70'
-                  }`}
-                >
-                  {mode}
-                </button>
-              ))}
-            </div>
-
-            <div className="w-px h-4 bg-neutral-800 hidden sm:block" />
-
-            {/* Random Cube Sizes Toggle */}
-            <button
-              type="button"
-              onClick={() => setRandomSizes((v) => !v)}
-              className={`px-2.5 py-1 rounded-full text-[11px] font-mono transition-all ${
-                randomSizes
-                  ? 'bg-[#ff4d4d]/20 text-[#ff4d4d] border border-[#ff4d4d]/40 font-semibold'
-                  : 'text-neutral-400 hover:text-white hover:bg-neutral-800/70 border border-transparent'
-              }`}
-            >
-              {randomSizes ? 'Random Sizes' : 'Uniform'}
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Collapse All Pill */}
       {!gameMode && expandedIds.length > 1 && (
@@ -802,7 +547,7 @@ export function MicroGridHub() {
           </div>
         ) : (
           <>
-            {/* Fluid Blank Cubes */}
+            {/* Fluid Blank Cubes (Random Sizes + Agar.io Absorb + Cube Ripple) */}
             {fluidCubes.map((cube) => (
               <div
                 key={`f-${cube.key}`}
@@ -864,11 +609,7 @@ export function MicroGridHub() {
                   : `M ${cutX} 1 H ${bw - 1} V ${bh - 1} H 1 V ${cutY} H ${cutX} Z`;
 
                 const gradId = `l-grad-${node.id}`;
-                const strokeColor = isHovered
-                  ? '#ff4d4d'
-                  : shimmerMode === 'pulse'
-                    ? '#991b1b'
-                    : '#3b1519';
+                const strokeColor = isHovered ? '#ff4d4d' : '#991b1b';
 
                 return (
                   <div
@@ -976,125 +717,132 @@ export function MicroGridHub() {
                     isExpanded ? 'z-30' : 'z-20 cursor-pointer'
                   }`}
                 >
-                  <div
-                    className={`w-full h-full rounded-[4px] border overflow-hidden transition-colors duration-200 ${
-                      isExpanded
-                        ? 'bg-gradient-to-br from-[#2a1014] via-[#150c0f] to-[#0b090b] border-[#ff4d4d] p-3 sm:p-3.5 flex flex-col justify-between shadow-[0_0_35px_rgba(255,77,77,0.22)]'
-                        : `animate-cube-sway bg-gradient-to-br from-[#251013] via-[#140d10] to-[#0e0b0d] hover:from-[#361318] hover:to-[#160c0f] ${getShimmerClasses(isHovered)} flex items-center justify-center shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_6px_16px_rgba(0,0,0,0.4)]`
-                    }`}
-                  >
-                    {!isExpanded ? (
-                      <>
-                        <div className="flex flex-col items-center justify-center gap-1 p-1 text-center">
-                          <NodeIcon
-                            name={node.iconName}
-                            className={`w-4 h-4 transition-colors ${
-                              isHovered ? 'text-[#ff4d4d]' : 'text-neutral-200'
-                            }`}
-                          />
-                          <span className="font-mono text-[9px] tracking-wider text-neutral-400">
-                            {node.shape === '2x2' ? node.label : node.shortCode}
-                          </span>
-                        </div>
-
-                        <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#ff4d4d]/85" />
-                      </>
-                    ) : (
-                      <>
-                        <div className="flex items-start justify-between gap-2 shrink-0">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="p-1.5 rounded-lg bg-[#ff4d4d]/15 text-[#ff4d4d] border border-[#ff4d4d]/30 shrink-0">
-                              <NodeIcon name={node.iconName} className="w-3.5 h-3.5" />
+                  {/* Separate outer sway wrapper so border pulse/hover color never restarts cubeSway */}
+                  <div className={`w-full h-full ${isExpanded ? '' : 'animate-cube-sway'}`}>
+                    <div
+                      className={`w-full h-full rounded-[4px] border overflow-hidden transition-colors duration-200 ${
+                        isExpanded
+                          ? 'bg-gradient-to-br from-[#2a1014] via-[#150c0f] to-[#0b090b] border-[#ff4d4d] p-3 sm:p-3.5 flex flex-col justify-between shadow-[0_0_35px_rgba(255,77,77,0.22)]'
+                          : `bg-gradient-to-br from-[#251013] via-[#140d10] to-[#0e0b0d] hover:from-[#361318] hover:to-[#160c0f] ${
+                              isHovered
+                                ? 'border-[#ff4d4d] shadow-[0_0_24px_rgba(255,77,77,0.38)]'
+                                : 'border-[#7f1d1d] shimmer-pulse'
+                            } flex items-center justify-center shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_6px_16px_rgba(0,0,0,0.4)]`
+                      }`}
+                    >
+                      {!isExpanded ? (
+                        <>
+                          <div className="flex flex-col items-center justify-center gap-1 p-1 text-center">
+                            <NodeIcon
+                              name={node.iconName}
+                              className={`w-4 h-4 transition-colors ${
+                                isHovered ? 'text-[#ff4d4d]' : 'text-neutral-200'
+                              }`}
+                            />
+                            <span className="font-mono text-[9px] tracking-wider text-neutral-400">
+                              {node.shape === '2x2' ? node.label : node.shortCode}
                             </span>
-                            <div className="min-w-0">
-                              <h2 className="font-display text-sm font-bold text-white truncate leading-tight">
-                                {node.label}
-                              </h2>
-                              <p className="font-mono text-[10px] text-[#ff4d4d] truncate">
-                                {node.kind === 'status' ? STATUS_CYCLE[statusIdx] : node.subtitle}
-                              </p>
-                            </div>
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              closeNode(node, col, row);
-                            }}
-                            className="p-1 rounded-lg text-neutral-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
-                            aria-label={`Collapse ${node.label}`}
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                          <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#ff4d4d]/85" />
+                        </>
+                      ) : (
+                        <>
+                          <div className="flex items-start justify-between gap-2 shrink-0">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="p-1.5 rounded-lg bg-[#ff4d4d]/15 text-[#ff4d4d] border border-[#ff4d4d]/30 shrink-0">
+                                <NodeIcon name={node.iconName} className="w-3.5 h-3.5" />
+                              </span>
+                              <div className="min-w-0">
+                                <h2 className="font-display text-sm font-bold text-white truncate leading-tight">
+                                  {node.label}
+                                </h2>
+                                <p className="font-mono text-[10px] text-[#ff4d4d] truncate">
+                                  {node.kind === 'status' ? STATUS_CYCLE[statusIdx] : node.subtitle}
+                                </p>
+                              </div>
+                            </div>
 
-                        <div className="my-1.5 min-h-0 flex-1 flex items-center">
-                          {node.kind === 'clock' ? (
-                            <LiveClockReadout />
-                          ) : (
-                            <p className="text-[11px] sm:text-xs text-neutral-300 leading-snug line-clamp-2">
-                              {node.description}
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                          {node.kind === 'status' && (
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setStatusIdx((prev) => (prev + 1) % STATUS_CYCLE.length);
+                                closeNode(node, col, row);
                               }}
-                              className="px-2.5 py-1 rounded-md text-[10px] font-mono font-semibold bg-[#ff4d4d] text-white hover:opacity-90"
+                              className="p-1 rounded-lg text-neutral-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+                              aria-label={`Collapse ${node.label}`}
                             >
-                              Cycle Status
+                              <X className="w-3.5 h-3.5" />
                             </button>
-                          )}
+                          </div>
 
-                          {node.kind === 'game' && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                startLightsOut();
-                              }}
-                              className="px-2.5 py-1 rounded-md text-[10px] font-mono font-semibold bg-[#ff4d4d] text-white hover:opacity-90"
-                            >
-                              Start Puzzle
-                            </button>
-                          )}
+                          <div className="my-1.5 min-h-0 flex-1 flex items-center">
+                            {node.kind === 'clock' ? (
+                              <LiveClockReadout />
+                            ) : (
+                              <p className="text-[11px] sm:text-xs text-neutral-300 leading-snug line-clamp-2">
+                                {node.description}
+                              </p>
+                            )}
+                          </div>
 
-                          {node.subLinks?.map((sub) => (
-                            <a
-                              key={sub.label}
-                              href={sub.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={(e) => e.stopPropagation()}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-mono bg-neutral-800 hover:bg-neutral-700 text-neutral-200 transition-colors"
-                            >
-                              <span>{sub.label}</span>
-                              <ArrowUpRight className="w-3 h-3 text-[#ff4d4d]" />
-                            </a>
-                          ))}
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            {node.kind === 'status' && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setStatusIdx((prev) => (prev + 1) % STATUS_CYCLE.length);
+                                }}
+                                className="px-2.5 py-1 rounded-md text-[10px] font-mono font-semibold bg-[#ff4d4d] text-white hover:opacity-90"
+                              >
+                                Cycle Status
+                              </button>
+                            )}
 
-                          {node.url && !node.subLinks && (
-                            <a
-                              href={node.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={(e) => e.stopPropagation()}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-mono font-semibold bg-[#ff4d4d] text-white hover:opacity-90 transition-opacity"
-                            >
-                              <span>Open Link</span>
-                              <ArrowUpRight className="w-3 h-3" />
-                            </a>
-                          )}
-                        </div>
-                      </>
-                    )}
+                            {node.kind === 'game' && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  startLightsOut();
+                                }}
+                                className="px-2.5 py-1 rounded-md text-[10px] font-mono font-semibold bg-[#ff4d4d] text-white hover:opacity-90"
+                              >
+                                Start Puzzle
+                              </button>
+                            )}
+
+                            {node.subLinks?.map((sub) => (
+                              <a
+                                key={sub.label}
+                                href={sub.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-mono bg-neutral-800 hover:bg-neutral-700 text-neutral-200 transition-colors"
+                              >
+                                <span>{sub.label}</span>
+                                <ArrowUpRight className="w-3 h-3 text-[#ff4d4d]" />
+                              </a>
+                            ))}
+
+                            {node.url && !node.subLinks && (
+                              <a
+                                href={node.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-mono font-semibold bg-[#ff4d4d] text-white hover:opacity-90 transition-opacity"
+                              >
+                                <span>Open Link</span>
+                                <ArrowUpRight className="w-3 h-3" />
+                              </a>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
                   </div>
 
                   {!isExpanded && isHovered && (
