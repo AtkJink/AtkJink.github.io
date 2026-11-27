@@ -120,16 +120,22 @@ interface CubeWave {
   maxRadius: number;
 }
 
+interface CachedCubeRef {
+  el: HTMLDivElement;
+  cx: number;
+  cy: number;
+}
+
 export function MicroGridHub() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const autoCloseTimersRef = useRef<Map<string, number>>(new Map());
-  const cubeInnerRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const cubeInnerRefs = useRef<Map<string, CachedCubeRef>>(new Map());
+  const activeWaveKeysRef = useRef<Set<string>>(new Set());
   const cubeWavesRef = useRef<CubeWave[]>([]);
   const cubeWaveRafRef = useRef<number>(0);
 
   const [boxSize, setBoxSize] = useState({ width: 1200, height: 720 });
   const [expandedIds, setExpandedIds] = useState<string[]>([]);
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [statusIdx, setStatusIdx] = useState(0);
 
   // Lights Out game mode
@@ -188,7 +194,7 @@ export function MicroGridHub() {
     return { cols, rows, cellW, cellH };
   }, [boxSize]);
 
-  // 60fps zero-rerender wave loop through filler cubes
+  // 60fps wave loop that only mutates cubes inside the wavefront (no CSS transition thrashing)
   const startCubeWaveLoop = useCallback(() => {
     if (cubeWaveRafRef.current) return;
 
@@ -196,19 +202,15 @@ export function MicroGridHub() {
       const active = cubeWavesRef.current.filter((w) => t - w.startTime < w.duration);
       cubeWavesRef.current = active;
 
-      const { cellW, cellH } = gridMetrics;
+      const prevActiveKeys = activeWaveKeysRef.current;
+      const nextActiveKeys = new Set<string>();
 
-      cubeInnerRefs.current.forEach((el) => {
-        const homeX = Number(el.dataset.hx || 0);
-        const homeY = Number(el.dataset.hy || 0);
-        const cx = homeX + cellW / 2;
-        const cy = homeY + cellH / 2;
-
+      cubeInnerRefs.current.forEach((item, key) => {
         let boost = 0;
         for (const w of active) {
           const progress = Math.max(0, (t - w.startTime) / w.duration);
           const waveR = (1 - Math.pow(1 - progress, 2)) * w.maxRadius;
-          const dist = Math.hypot(cx - w.cx, cy - w.cy);
+          const dist = Math.hypot(item.cx - w.cx, item.cy - w.cy);
           const band = 72;
           const diff = Math.abs(dist - waveR);
           if (diff < band) {
@@ -219,15 +221,18 @@ export function MicroGridHub() {
 
         if (boost > 0.02) {
           const s = 1 + boost * 0.16;
-          el.style.transform = `scale(${s.toFixed(3)})`;
-          el.style.borderColor = `rgba(255, 77, 77, ${(0.25 + boost * 0.65).toFixed(2)})`;
-          el.style.backgroundColor = `rgba(55, 16, 22, ${(0.45 + boost * 0.45).toFixed(2)})`;
-        } else {
-          el.style.transform = '';
-          el.style.borderColor = '';
-          el.style.backgroundColor = '';
+          item.el.style.transform = `scale(${s.toFixed(3)})`;
+          item.el.style.borderColor = `rgba(255, 77, 77, ${(0.25 + boost * 0.65).toFixed(2)})`;
+          item.el.style.backgroundColor = `rgba(55, 16, 22, ${(0.45 + boost * 0.45).toFixed(2)})`;
+          nextActiveKeys.add(key);
+        } else if (prevActiveKeys.has(key)) {
+          item.el.style.transform = '';
+          item.el.style.borderColor = '';
+          item.el.style.backgroundColor = '';
         }
       });
+
+      activeWaveKeysRef.current = nextActiveKeys;
 
       if (active.length > 0) {
         cubeWaveRafRef.current = requestAnimationFrame(tick);
@@ -237,7 +242,7 @@ export function MicroGridHub() {
     };
 
     cubeWaveRafRef.current = requestAnimationFrame(tick);
-  }, [gridMetrics]);
+  }, []);
 
   const triggerCubeRipple = useCallback(
     (x: number, y: number, width: number, height: number) => {
@@ -370,7 +375,6 @@ export function MicroGridHub() {
       }
     }
 
-    // Agar.io Absorb Mode: ONLY absorb cubes covered by the expanded box
     if (expandedRects.length > 0) {
       for (const cube of cubes) {
         const ccx = cube.x + cellW / 2;
@@ -547,7 +551,7 @@ export function MicroGridHub() {
           </div>
         ) : (
           <>
-            {/* Fluid Blank Cubes (Random Sizes + Agar.io Absorb + Cube Ripple) */}
+            {/* Fluid Blank Cubes (lightweight flat/border layers, zero-rerender wave) */}
             {fluidCubes.map((cube) => (
               <div
                 key={`f-${cube.key}`}
@@ -559,27 +563,32 @@ export function MicroGridHub() {
                   opacity: cube.opacity,
                   transform: `translate3d(${cube.dx.toFixed(1)}px, ${cube.dy.toFixed(1)}px, 0) rotate(${cube.rotDeg.toFixed(1)}deg) scale(${cube.currentScale.toFixed(3)})`,
                 }}
-                className="absolute z-10 will-change-transform transition-[transform,opacity] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                className="absolute z-10 transition-[transform,opacity] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
               >
                 <div
                   ref={(el) => {
-                    if (el) cubeInnerRefs.current.set(cube.key, el);
-                    else cubeInnerRefs.current.delete(cube.key);
+                    if (el) {
+                      cubeInnerRefs.current.set(cube.key, {
+                        el,
+                        cx: cube.homeX + cellW / 2,
+                        cy: cube.homeY + cellH / 2,
+                      });
+                    } else {
+                      cubeInnerRefs.current.delete(cube.key);
+                    }
                   }}
-                  data-hx={cube.homeX}
-                  data-hy={cube.homeY}
                   style={
                     {
                       '--sway-dur': cube.swayDur,
                       '--sway-delay': cube.swayDelay,
                     } as React.CSSProperties
                   }
-                  className="w-full h-full border rounded-[4px] animate-cube-sway transition-colors duration-150 bg-gradient-to-br from-[#160c0e]/85 via-[#0c0a0c]/85 to-[#070607]/90 border-[#281518]/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.025)]"
+                  className="w-full h-full border rounded-[4px] animate-cube-sway bg-[#0d090b]/88 border-[#261418]/80"
                 />
               </div>
             ))}
 
-            {/* Morphing Clickable Shapes */}
+            {/* Morphing Clickable Shapes (Pure CSS hover — zero React re-renders) */}
             {placedNodes.map(({ node, col, row, w, h, isExpanded }, idx) => {
               const rawLeft = col * (cellW + GAP);
               const rawTop = row * (cellH + GAP);
@@ -594,7 +603,6 @@ export function MicroGridHub() {
               const height = rawHeight - padY * 2;
 
               const isLShape = !isExpanded && (node.shape === 'L-bl' || node.shape === 'L-br');
-              const isHovered = hoveredId === node.id;
               const swayDur = `${4.0 + (idx % 4) * 0.5}s`;
               const swayDelay = `${-(idx * 0.45).toFixed(2)}s`;
 
@@ -609,7 +617,6 @@ export function MicroGridHub() {
                   : `M ${cutX} 1 H ${bw - 1} V ${bh - 1} H 1 V ${cutY} H ${cutX} Z`;
 
                 const gradId = `l-grad-${node.id}`;
-                const strokeColor = isHovered ? '#ff4d4d' : '#991b1b';
 
                 return (
                   <div
@@ -624,27 +631,24 @@ export function MicroGridHub() {
                         '--sway-delay': swayDelay,
                       } as React.CSSProperties
                     }
-                    className="absolute z-20 pointer-events-none transition-[left,top,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                    className="group absolute z-20 pointer-events-none transition-[left,top,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
                   >
                     <div className="w-full h-full relative animate-cube-sway">
                       <svg
                         viewBox={`0 0 ${bw} ${bh}`}
-                        className="w-full h-full overflow-visible drop-shadow-[0_6px_16px_rgba(0,0,0,0.45)]"
+                        className="w-full h-full overflow-visible"
                       >
                         <defs>
                           <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
-                            <stop offset="0%" stopColor={isHovered ? '#3b1216' : '#261013'} />
-                            <stop offset="100%" stopColor={isHovered ? '#180a0c' : '#100c0e'} />
+                            <stop offset="0%" stopColor="#261013" />
+                            <stop offset="100%" stopColor="#100c0e" />
                           </linearGradient>
                         </defs>
                         <path
                           d={d}
-                          onMouseEnter={() => setHoveredId(node.id)}
-                          onMouseLeave={() => setHoveredId(null)}
                           onClick={() => openNode(node, col, row)}
-                          className="pointer-events-auto cursor-pointer transition-all duration-200"
+                          className="pointer-events-auto cursor-pointer stroke-[#991b1b] group-hover:stroke-[#ff4d4d] transition-colors duration-200"
                           fill={`url(#${gradId})`}
-                          stroke={strokeColor}
                           strokeWidth="1.5"
                           strokeLinejoin="round"
                         />
@@ -662,9 +666,7 @@ export function MicroGridHub() {
                         <div className="flex items-center gap-2">
                           <NodeIcon
                             name={node.iconName}
-                            className={`w-4 h-4 transition-colors ${
-                              isHovered ? 'text-[#ff4d4d]' : 'text-neutral-200'
-                            }`}
+                            className="w-4 h-4 text-neutral-200 group-hover:text-[#ff4d4d] transition-colors"
                           />
                           <span className="font-mono text-[10px] tracking-wider text-neutral-300">
                             {node.shortCode}
@@ -673,11 +675,9 @@ export function MicroGridHub() {
                         <span className="w-1.5 h-1.5 rounded-full bg-[#ff4d4d]" />
                       </div>
 
-                      {isHovered && (
-                        <div className="pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
-                          {node.label}
-                        </div>
-                      )}
+                      <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
+                        {node.label}
+                      </div>
                     </div>
                   </div>
                 );
@@ -697,37 +697,24 @@ export function MicroGridHub() {
                     } as React.CSSProperties
                   }
                   onMouseEnter={() => {
-                    setHoveredId(node.id);
-                    if (isExpanded) {
-                      clearAutoClose(node.id);
-                    }
+                    if (isExpanded) clearAutoClose(node.id);
                   }}
                   onMouseLeave={() => {
-                    setHoveredId(null);
-                    if (isExpanded) {
-                      scheduleAutoClose(node.id);
-                    }
+                    if (isExpanded) scheduleAutoClose(node.id);
                   }}
                   onClick={() => {
-                    if (!isExpanded) {
-                      openNode(node, col, row);
-                    }
+                    if (!isExpanded) openNode(node, col, row);
                   }}
-                  className={`absolute contain-layout transition-[left,top,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  className={`group absolute contain-layout transition-[left,top,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                     isExpanded ? 'z-30' : 'z-20 cursor-pointer'
                   }`}
                 >
-                  {/* Separate outer sway wrapper so border pulse/hover color never restarts cubeSway */}
                   <div className={`w-full h-full ${isExpanded ? '' : 'animate-cube-sway'}`}>
                     <div
                       className={`w-full h-full rounded-[4px] border overflow-hidden transition-colors duration-200 ${
                         isExpanded
-                          ? 'bg-gradient-to-br from-[#2a1014] via-[#150c0f] to-[#0b090b] border-[#ff4d4d] p-3 sm:p-3.5 flex flex-col justify-between shadow-[0_0_35px_rgba(255,77,77,0.22)]'
-                          : `bg-gradient-to-br from-[#251013] via-[#140d10] to-[#0e0b0d] hover:from-[#361318] hover:to-[#160c0f] ${
-                              isHovered
-                                ? 'border-[#ff4d4d] shadow-[0_0_24px_rgba(255,77,77,0.38)]'
-                                : 'border-[#7f1d1d] shimmer-pulse'
-                            } flex items-center justify-center shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_6px_16px_rgba(0,0,0,0.4)]`
+                          ? 'bg-gradient-to-br from-[#2a1014] via-[#150c0f] to-[#0b090b] border-[#ff4d4d] p-3 sm:p-3.5 flex flex-col justify-between shadow-[0_0_25px_rgba(255,77,77,0.18)]'
+                          : 'bg-gradient-to-br from-[#251013] via-[#140d10] to-[#0e0b0d] group-hover:from-[#361318] group-hover:to-[#160c0f] border-[#7f1d1d] shimmer-pulse group-hover:border-[#ff4d4d] flex items-center justify-center'
                       }`}
                     >
                       {!isExpanded ? (
@@ -735,9 +722,7 @@ export function MicroGridHub() {
                           <div className="flex flex-col items-center justify-center gap-1 p-1 text-center">
                             <NodeIcon
                               name={node.iconName}
-                              className={`w-4 h-4 transition-colors ${
-                                isHovered ? 'text-[#ff4d4d]' : 'text-neutral-200'
-                              }`}
+                              className="w-4 h-4 text-neutral-200 group-hover:text-[#ff4d4d] transition-colors"
                             />
                             <span className="font-mono text-[9px] tracking-wider text-neutral-400">
                               {node.shape === '2x2' ? node.label : node.shortCode}
@@ -845,8 +830,8 @@ export function MicroGridHub() {
                     </div>
                   </div>
 
-                  {!isExpanded && isHovered && (
-                    <div className="pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
+                  {!isExpanded && (
+                    <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
                       {node.label}
                     </div>
                   )}
