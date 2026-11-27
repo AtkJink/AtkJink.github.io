@@ -173,18 +173,6 @@ export function MicroGridHub() {
     }
   }, []);
 
-  const scheduleAutoClose = useCallback(
-    (id: string) => {
-      clearAutoClose(id);
-      const timer = window.setTimeout(() => {
-        setExpandedIds((prev) => prev.filter((item) => item !== id));
-        autoCloseTimersRef.current.delete(id);
-      }, AUTO_CLOSE_MS);
-      autoCloseTimersRef.current.set(id, timer);
-    },
-    [clearAutoClose]
-  );
-
   const gridMetrics = useMemo(() => {
     const target = boxSize.width < 640 ? 54 : 62;
     const cols = Math.max(6, Math.floor((boxSize.width + GAP) / (target + GAP)));
@@ -274,6 +262,17 @@ export function MicroGridHub() {
       setExpandedIds((prev) => prev.filter((item) => item !== node.id));
     },
     [clearAutoClose, gridMetrics, triggerCubeRipple]
+  );
+
+  const scheduleAutoClose = useCallback(
+    (node: MicroNode, col: number, row: number) => {
+      clearAutoClose(node.id);
+      const timer = window.setTimeout(() => {
+        closeNode(node, col, row);
+      }, AUTO_CLOSE_MS);
+      autoCloseTimersRef.current.set(node.id, timer);
+    },
+    [clearAutoClose, closeNode]
   );
 
   const closeAll = useCallback(() => {
@@ -428,7 +427,7 @@ export function MicroGridHub() {
     const ey = (eRow || row) * (cellH + GAP) + padY;
     triggerCubeRipple(ex, ey, rawW - padX * 2, rawH - padY * 2);
     setExpandedIds((prev) => (prev.includes(node.id) ? prev : [...prev, node.id]));
-    scheduleAutoClose(node.id);
+    scheduleAutoClose(node, col, row);
   };
 
   const startLightsOut = () => {
@@ -684,6 +683,80 @@ export function MicroGridHub() {
                 );
               }
 
+              const isDirectOneByOne = node.shape === '1x1';
+
+              if (isDirectOneByOne) {
+                const hoverText =
+                  node.kind === 'status' ? `${node.label}: ${STATUS_CYCLE[statusIdx]}` : node.label;
+
+                const innerCube = (
+                  <div className="w-full h-full animate-cube-sway">
+                    <div className="w-full h-full rounded-[4px] border overflow-hidden transition-colors duration-200 bg-gradient-to-br from-[#251013] via-[#140d10] to-[#0e0b0d] group-hover:from-[#361318] group-hover:to-[#160c0f] border-[#7f1d1d] shimmer-pulse group-hover:border-[#ff4d4d] flex items-center justify-center">
+                      <div className="flex flex-col items-center justify-center gap-1 p-1 text-center">
+                        <NodeIcon
+                          name={node.iconName}
+                          className="w-4 h-4 text-neutral-200 group-hover:text-[#ff4d4d] transition-colors"
+                        />
+                        <span className="font-mono text-[9px] tracking-wider text-neutral-400">
+                          {node.shortCode}
+                        </span>
+                      </div>
+                      <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#ff4d4d]/85" />
+                    </div>
+                  </div>
+                );
+
+                const commonStyle = {
+                  left,
+                  top,
+                  width,
+                  height,
+                  '--sway-dur': swayDur,
+                  '--sway-delay': swayDelay,
+                } as React.CSSProperties;
+
+                if (node.kind === 'link' && node.url) {
+                  return (
+                    <a
+                      key={node.id}
+                      href={node.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={commonStyle}
+                      onClick={() => triggerCubeRipple(left, top, width, height)}
+                      className="group absolute z-20 cursor-pointer"
+                    >
+                      {innerCube}
+                      <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
+                        {hoverText}
+                      </div>
+                    </a>
+                  );
+                }
+
+                return (
+                  <button
+                    key={node.id}
+                    type="button"
+                    style={commonStyle}
+                    onClick={() => {
+                      triggerCubeRipple(left, top, width, height);
+                      if (node.kind === 'status') {
+                        setStatusIdx((prev) => (prev + 1) % STATUS_CYCLE.length);
+                      } else if (node.kind === 'game') {
+                        startLightsOut();
+                      }
+                    }}
+                    className="group absolute z-20 cursor-pointer text-left"
+                  >
+                    {innerCube}
+                    <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
+                      {hoverText}
+                    </div>
+                  </button>
+                );
+              }
+
               return (
                 <div
                   key={node.id}
@@ -701,7 +774,7 @@ export function MicroGridHub() {
                     if (isExpanded) clearAutoClose(node.id);
                   }}
                   onMouseLeave={() => {
-                    if (isExpanded) scheduleAutoClose(node.id);
+                    if (isExpanded) scheduleAutoClose(node, col, row);
                   }}
                   onClick={() => {
                     if (!isExpanded) openNode(node, col, row);
