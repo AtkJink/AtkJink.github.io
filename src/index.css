@@ -42,3 +42,16 @@
 .animate-pulse-glow {
   animation: pulseGlow 10s ease-in-out infinite;
 }
+
+/* Responsive 8x5 desktop grid placement via CSS variables */
+.grid-tile-pos {
+  grid-column: span var(--c-span, 1) / span var(--c-span, 1);
+  grid-row: span var(--r-span, 1) / span var(--r-span, 1);
+}
+
+@media (min-width: 1024px) {
+  .grid-tile-pos {
+    grid-column: var(--c-start) / span var(--c-span, 1);
+    grid-row: var(--r-start) / span var(--r-span, 1);
+  }
+}
