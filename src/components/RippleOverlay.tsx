@@ -15,16 +15,12 @@ export interface ShapeRippleEvent {
 }
 
 interface ContourPoint {
-  /** Base point on exact starting shape */
   x: number;
   y: number;
-  /** True outward edge normal */
   nx: number;
   ny: number;
-  /** Direction from shape center (for convex blob target) */
   rx: number;
   ry: number;
-  /** Distance from center */
   baseR: number;
   angle: number;
   phase: number;
@@ -105,9 +101,8 @@ function buildContourPoints(
   const cx = x + w / 2;
   const cy = y + h / 2;
   const points: ContourPoint[] = [];
-  const subPerEdge = verts.length > 4 ? 7 : 9;
+  const subPerEdge = verts.length > 4 ? 10 : 12;
 
-  // Clockwise polygon: outward normal for edge (a -> b) is (dy, -dx) / len
   let sumR = 0;
   for (let i = 0; i < verts.length; i++) {
     const [ax, ay] = verts[i];
@@ -136,7 +131,7 @@ function buildContourPoints(
         ry: dy / baseR,
         baseR,
         angle: Math.atan2(dy, dx),
-        phase: Math.random() * 0.5,
+        phase: Math.random() * 0.4,
       });
     }
   }
@@ -145,8 +140,9 @@ function buildContourPoints(
 }
 
 /**
- * Draws continuous, gap-free ripples that start as the exact shape (including L-shapes),
- * expand outward without folding, and gradually warp into an organic blob before fizzling out.
+ * Draws continuous, gap-free ripples that start on the exact shape border,
+ * smoothly bend their straight lines into dynamic organic blobs as they travel,
+ * and fizzle out naturally.
  */
 export function RippleOverlay({ latestRipple, speedMultiplier }: RippleOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -198,7 +194,7 @@ export function RippleOverlay({ latestRipple, speedMultiplier }: RippleOverlayPr
         maxTravel: 125 + i * 50 + Math.random() * 60,
         baseAlpha: 0.46 - i * 0.1,
         lineWidth: 1.6 - i * 0.25,
-        blobAmp: 15 + i * 7 + Math.random() * 8,
+        blobAmp: 18 + i * 8 + Math.random() * 10,
         freqA: 2 + Math.floor(Math.random() * 2),
         freqB: 3 + Math.floor(Math.random() * 3),
         points,
@@ -226,62 +222,60 @@ export function RippleOverlay({ latestRipple, speedMultiplier }: RippleOverlayPr
           const progress = elapsed / w.duration;
           if (progress >= 1) continue;
 
-          const eased = 1 - Math.pow(1 - progress, 2.3);
+          const eased = 1 - Math.pow(1 - progress, 2.2);
           const travel = eased * w.maxTravel;
           const alpha = w.baseAlpha * Math.pow(1 - progress, 1.85);
           if (alpha < 0.008) continue;
 
-          // Keep the crisp original shape early, then smoothly morph into a convex organic blob
-          const blobness = Math.max(0, Math.min(1, (progress - 0.14) / 0.72));
-          const smoothBlob = blobness * blobness * (3 - 2 * blobness);
+          // Smoothly increase bending & radial relaxation from 0 (exact shape) -> 1 (organic blob)
+          const relax = Math.pow(progress, 1.35) * 0.7;
+          const bendPower = Math.pow(progress, 1.25);
 
           const displaced = w.points.map((pt) => {
-            // 1. Exact shape expanded outward along true edge normal
-            const shapeX = pt.x + pt.nx * (travel * (1 - smoothBlob * 0.5));
-            const shapeY = pt.y + pt.ny * (travel * (1 - smoothBlob * 0.5));
+            // Gradually relax point radius toward avgR so corners soften without snapping
+            const targetX = w.cx + pt.rx * w.avgR;
+            const targetY = w.cy + pt.ry * w.avgR;
+            const baseX = pt.x + (targetX - pt.x) * relax;
+            const baseY = pt.y + (targetY - pt.y) * relax;
 
-            // 2. Convex organic blob target
-            const wobble =
-              (Math.sin(pt.angle * w.freqA + progress * 4.5 + pt.phase) * 0.65 +
-                Math.cos(pt.angle * w.freqB - progress * 3.2) * 0.35) *
+            // Blend outward direction from exact edge normal -> radial direction
+            const dirX = pt.nx + (pt.rx - pt.nx) * relax;
+            const dirY = pt.ny + (pt.ry - pt.ny) * relax;
+            const dirLen = Math.hypot(dirX, dirY) || 1;
+
+            // Continuous organic wave bending along the perimeter
+            const bend =
+              (Math.sin(pt.angle * w.freqA + progress * 5.2 + pt.phase) * 0.65 +
+                Math.cos(pt.angle * w.freqB - progress * 3.6) * 0.35) *
               w.blobAmp *
-              smoothBlob;
-            const blobR = w.avgR + travel + wobble;
-            const blobX = w.cx + pt.rx * blobR;
-            const blobY = w.cy + pt.ry * blobR;
+              bendPower;
 
+            const offset = travel + bend;
             return {
-              x: shapeX + (blobX - shapeX) * smoothBlob,
-              y: shapeY + (blobY - shapeY) * smoothBlob,
+              x: baseX + (dirX / dirLen) * offset,
+              y: baseY + (dirY / dirLen) * offset,
             };
           });
 
+          // Always render as a continuous smooth curve (dense sampling keeps t=0 crisp with zero snap!)
           ctx.strokeStyle = `rgba(255, 77, 77, ${alpha.toFixed(3)})`;
           ctx.lineWidth = Math.max(0.5, w.lineWidth * (1 - progress * 0.5));
           ctx.beginPath();
 
-          if (smoothBlob < 0.1) {
-            ctx.moveTo(displaced[0].x, displaced[0].y);
-            for (let k = 1; k < displaced.length; k++) {
-              ctx.lineTo(displaced[k].x, displaced[k].y);
-            }
-            ctx.closePath();
-          } else {
-            const n = displaced.length;
-            const firstMidX = (displaced[n - 1].x + displaced[0].x) / 2;
-            const firstMidY = (displaced[n - 1].y + displaced[0].y) / 2;
-            ctx.moveTo(firstMidX, firstMidY);
-            for (let k = 0; k < n; k++) {
-              const curr = displaced[k];
-              const next = displaced[(k + 1) % n];
-              const midX = (curr.x + next.x) / 2;
-              const midY = (curr.y + next.y) / 2;
-              ctx.quadraticCurveTo(curr.x, curr.y, midX, midY);
-            }
-            ctx.closePath();
+          const n = displaced.length;
+          const firstMidX = (displaced[n - 1].x + displaced[0].x) / 2;
+          const firstMidY = (displaced[n - 1].y + displaced[0].y) / 2;
+          ctx.moveTo(firstMidX, firstMidY);
+          for (let k = 0; k < n; k++) {
+            const curr = displaced[k];
+            const next = displaced[(k + 1) % n];
+            const midX = (curr.x + next.x) / 2;
+            const midY = (curr.y + next.y) / 2;
+            ctx.quadraticCurveTo(curr.x, curr.y, midX, midY);
           }
-
+          ctx.closePath();
           ctx.stroke();
+
           nextWaves.push(w);
         }
 
