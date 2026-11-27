@@ -15,10 +15,17 @@ export interface ShapeRippleEvent {
 }
 
 interface ContourPoint {
+  /** Base point on exact starting shape */
   x: number;
   y: number;
+  /** True outward edge normal */
   nx: number;
   ny: number;
+  /** Direction from shape center (for convex blob target) */
+  rx: number;
+  ry: number;
+  /** Distance from center */
+  baseR: number;
   angle: number;
   phase: number;
 }
@@ -26,6 +33,7 @@ interface ContourPoint {
 interface ActiveWave {
   cx: number;
   cy: number;
+  avgR: number;
   startTime: number;
   duration: number;
   maxTravel: number;
@@ -52,12 +60,11 @@ function buildVertices(
   gap: number
 ): [number, number][] {
   if (shape === 'L-bl') {
-    const cutX = x + cellW + gap * 0.5;
     const cutY = y + cellH + gap * 0.5;
     return [
       [x, y],
       [x + cellW, y],
-      [cutX, cutY],
+      [x + cellW, cutY],
       [x + w, cutY],
       [x + w, y + h],
       [x, y + h],
@@ -92,18 +99,23 @@ function buildContourPoints(
   cellW: number,
   cellH: number,
   gap: number
-): ContourPoint[] {
+): { points: ContourPoint[]; avgR: number } {
   const verts = buildVertices(x, y, w, h, shape, cellW, cellH, gap);
   const cx = x + w / 2;
   const cy = y + h / 2;
   const points: ContourPoint[] = [];
   const subPerEdge = verts.length > 4 ? 7 : 9;
 
+  // Clockwise polygon: outward normal for edge (a -> b) is (dy, -dx) / len
+  let sumR = 0;
   for (let i = 0; i < verts.length; i++) {
     const [ax, ay] = verts[i];
     const [bx, by] = verts[(i + 1) % verts.length];
     const edx = bx - ax;
     const edy = by - ay;
+    const len = Math.hypot(edx, edy) || 1;
+    const nx = edy / len;
+    const ny = -edx / len;
 
     for (let s = 0; s < subPerEdge; s++) {
       const t = s / subPerEdge;
@@ -111,24 +123,29 @@ function buildContourPoints(
       const py = ay + edy * t;
       const dx = px - cx;
       const dy = py - cy;
-      const dist = Math.hypot(dx, dy) || 1;
+      const baseR = Math.hypot(dx, dy) || 1;
+      sumR += baseR;
+
       points.push({
         x: px,
         y: py,
-        nx: dx / dist,
-        ny: dy / dist,
+        nx,
+        ny,
+        rx: dx / baseR,
+        ry: dy / baseR,
+        baseR,
         angle: Math.atan2(dy, dx),
-        phase: Math.random() * 0.6,
+        phase: Math.random() * 0.5,
       });
     }
   }
 
-  return points;
+  return { points, avgR: sumR / Math.max(1, points.length) };
 }
 
 /**
- * Draws continuous, gap-free ripples that start as the exact shape
- * and smoothly warp into an organic blob before fizzling out.
+ * Draws continuous, gap-free ripples that start as the exact shape (including L-shapes),
+ * expand outward without folding, and gradually warp into an organic blob before fizzling out.
  */
 export function RippleOverlay({ latestRipple }: RippleOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -153,33 +170,35 @@ export function RippleOverlay({ latestRipple }: RippleOverlayProps) {
   useEffect(() => {
     if (!latestRipple) return;
     const now = performance.now();
-    const count = 2 + Math.floor(Math.random() * 2); // 2-3 waves
+    const count = 2 + Math.floor(Math.random() * 2);
 
     const cx = latestRipple.x + latestRipple.width / 2;
     const cy = latestRipple.y + latestRipple.height / 2;
+    const { points, avgR } = buildContourPoints(
+      latestRipple.x,
+      latestRipple.y,
+      latestRipple.width,
+      latestRipple.height,
+      latestRipple.shape,
+      latestRipple.cellW,
+      latestRipple.cellH,
+      latestRipple.gap
+    );
 
     for (let i = 0; i < count; i++) {
       wavesRef.current.push({
         cx,
         cy,
+        avgR,
         startTime: now + i * (130 + Math.random() * 65),
         duration: 1300 + i * 260 + Math.random() * 220,
         maxTravel: 125 + i * 50 + Math.random() * 60,
         baseAlpha: 0.46 - i * 0.1,
         lineWidth: 1.6 - i * 0.25,
-        blobAmp: 14 + i * 7 + Math.random() * 8,
+        blobAmp: 15 + i * 7 + Math.random() * 8,
         freqA: 2 + Math.floor(Math.random() * 2),
         freqB: 3 + Math.floor(Math.random() * 3),
-        points: buildContourPoints(
-          latestRipple.x,
-          latestRipple.y,
-          latestRipple.width,
-          latestRipple.height,
-          latestRipple.shape,
-          latestRipple.cellW,
-          latestRipple.cellH,
-          latestRipple.gap
-        ),
+        points,
       });
     }
 
@@ -209,20 +228,28 @@ export function RippleOverlay({ latestRipple }: RippleOverlayProps) {
           const alpha = w.baseAlpha * Math.pow(1 - progress, 1.85);
           if (alpha < 0.008) continue;
 
-          // Blend from exact sharp shape (0) -> organic rounded blob (1)
-          const blobness = Math.min(1, progress * 1.35);
+          // Keep the crisp original shape early, then smoothly morph into a convex organic blob
+          const blobness = Math.max(0, Math.min(1, (progress - 0.14) / 0.72));
+          const smoothBlob = blobness * blobness * (3 - 2 * blobness);
 
           const displaced = w.points.map((pt) => {
+            // 1. Exact shape expanded outward along true edge normal
+            const shapeX = pt.x + pt.nx * (travel * (1 - smoothBlob * 0.5));
+            const shapeY = pt.y + pt.ny * (travel * (1 - smoothBlob * 0.5));
+
+            // 2. Convex organic blob target
             const wobble =
               (Math.sin(pt.angle * w.freqA + progress * 4.5 + pt.phase) * 0.65 +
                 Math.cos(pt.angle * w.freqB - progress * 3.2) * 0.35) *
               w.blobAmp *
-              blobness;
+              smoothBlob;
+            const blobR = w.avgR + travel + wobble;
+            const blobX = w.cx + pt.rx * blobR;
+            const blobY = w.cy + pt.ry * blobR;
 
-            const r = travel + wobble;
             return {
-              x: pt.x + pt.nx * r,
-              y: pt.y + pt.ny * r,
+              x: shapeX + (blobX - shapeX) * smoothBlob,
+              y: shapeY + (blobY - shapeY) * smoothBlob,
             };
           });
 
@@ -230,15 +257,13 @@ export function RippleOverlay({ latestRipple }: RippleOverlayProps) {
           ctx.lineWidth = Math.max(0.5, w.lineWidth * (1 - progress * 0.5));
           ctx.beginPath();
 
-          if (blobness < 0.12) {
-            // Crisp shape at start
+          if (smoothBlob < 0.1) {
             ctx.moveTo(displaced[0].x, displaced[0].y);
             for (let k = 1; k < displaced.length; k++) {
               ctx.lineTo(displaced[k].x, displaced[k].y);
             }
             ctx.closePath();
           } else {
-            // Continuous smooth closed curve (quadratic midpoints) as it warps into a blob
             const n = displaced.length;
             const firstMidX = (displaced[n - 1].x + displaced[0].x) / 2;
             const firstMidY = (displaced[n - 1].y + displaced[0].y) / 2;
