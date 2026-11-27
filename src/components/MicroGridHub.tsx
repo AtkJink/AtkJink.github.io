@@ -20,6 +20,7 @@ import {
   getShapeOccupiedOffsets,
   MICRO_NODES,
   type MicroNode,
+  type TileShape,
 } from '../data/microGridData';
 import { LavaBackground } from './LavaBackground';
 import { RippleOverlay, type ShapeRippleEvent } from './RippleOverlay';
@@ -170,25 +171,47 @@ export function MicroGridHub() {
     [clearAutoClose]
   );
 
-  const triggerShapeRipple = useCallback((x: number, y: number, width: number, height: number) => {
-    const id = Date.now() + Math.random();
-    setLatestRipple({ id, x, y, width, height });
-    setActiveWave({
-      cx: x + width / 2,
-      cy: y + height / 2,
-      range: 160 + Math.random() * 110,
-      tick: id,
-    });
-    window.setTimeout(() => {
-      setActiveWave((prev) => (prev?.tick === id ? null : prev));
-    }, 360);
-  }, []);
+  const gridMetrics = useMemo(() => {
+    const target = boxSize.width < 640 ? 54 : 62;
+    const cols = Math.max(6, Math.floor((boxSize.width + GAP) / (target + GAP)));
+    const rows = Math.max(8, Math.floor((boxSize.height + GAP) / (target + GAP)));
+    const cellW = (boxSize.width - GAP * (cols - 1)) / cols;
+    const cellH = (boxSize.height - GAP * (rows - 1)) / rows;
+    return { cols, rows, cellW, cellH };
+  }, [boxSize]);
+
+  const triggerShapeRipple = useCallback(
+    (x: number, y: number, width: number, height: number, shape: TileShape | 'rect') => {
+      const id = Date.now() + Math.random();
+      setLatestRipple({
+        id,
+        x,
+        y,
+        width,
+        height,
+        shape,
+        cellW: gridMetrics.cellW,
+        cellH: gridMetrics.cellH,
+        gap: GAP,
+      });
+      setActiveWave({
+        cx: x + width / 2,
+        cy: y + height / 2,
+        range: 170 + Math.random() * 110,
+        tick: id,
+      });
+      window.setTimeout(() => {
+        setActiveWave((prev) => (prev?.tick === id ? null : prev));
+      }, 650);
+    },
+    [gridMetrics.cellW, gridMetrics.cellH]
+  );
 
   const closeNode = useCallback(
     (id: string, x?: number, y?: number, w?: number, h?: number) => {
       clearAutoClose(id);
       if (x !== undefined && y !== undefined && w !== undefined && h !== undefined) {
-        triggerShapeRipple(x, y, w, h);
+        triggerShapeRipple(x, y, w, h, 'rect');
       }
       setExpandedIds((prev) => prev.filter((item) => item !== id));
     },
@@ -210,15 +233,6 @@ export function MicroGridHub() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [expandedIds.length, closeAll]);
-
-  const gridMetrics = useMemo(() => {
-    const target = boxSize.width < 640 ? 54 : 62;
-    const cols = Math.max(6, Math.floor((boxSize.width + GAP) / (target + GAP)));
-    const rows = Math.max(8, Math.floor((boxSize.height + GAP) / (target + GAP)));
-    const cellW = (boxSize.width - GAP * (cols - 1)) / cols;
-    const cellH = (boxSize.height - GAP * (rows - 1)) / rows;
-    return { cols, rows, cellW, cellH };
-  }, [boxSize]);
 
   const { placedNodes, fluidCubes } = useMemo(() => {
     const { cols, rows, cellW, cellH } = gridMetrics;
@@ -443,8 +457,8 @@ export function MicroGridHub() {
     return { placedNodes: placed, fluidCubes: finalCubes };
   }, [gridMetrics, expandedIds, boxSize, activeWave]);
 
-  const openNode = (id: string, x: number, y: number, w: number, h: number) => {
-    triggerShapeRipple(x, y, w, h);
+  const openNode = (id: string, x: number, y: number, w: number, h: number, shape: TileShape) => {
+    triggerShapeRipple(x, y, w, h, shape);
     setExpandedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
     scheduleAutoClose(id);
   };
@@ -619,7 +633,7 @@ export function MicroGridHub() {
                     opacity: cube.opacity,
                     transform: `translate3d(${cube.dx.toFixed(1)}px, ${cube.dy.toFixed(1)}px, 0) rotate(${cube.rotDeg.toFixed(1)}deg) scale(${scale.toFixed(3)})`,
                   }}
-                  className="absolute z-10 will-change-transform transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                  className="absolute z-10 will-change-transform transition-[transform,opacity] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
                 >
                   <div
                     style={
@@ -687,7 +701,7 @@ export function MicroGridHub() {
                         '--sway-delay': swayDelay,
                       } as React.CSSProperties
                     }
-                    className="absolute z-20 pointer-events-none transition-[left,top,width,height] duration-400 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                    className="absolute z-20 pointer-events-none transition-[left,top,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
                   >
                     <div className="w-full h-full relative animate-cube-sway">
                       <svg
@@ -704,7 +718,7 @@ export function MicroGridHub() {
                           d={d}
                           onMouseEnter={() => setHoveredId(node.id)}
                           onMouseLeave={() => setHoveredId(null)}
-                          onClick={() => openNode(node.id, left, top, bw, bh)}
+                          onClick={() => openNode(node.id, left, top, bw, bh, node.shape)}
                           className="pointer-events-auto cursor-pointer transition-all duration-200"
                           fill={`url(#${gradId})`}
                           stroke={strokeColor}
@@ -773,10 +787,10 @@ export function MicroGridHub() {
                   }}
                   onClick={() => {
                     if (!isExpanded) {
-                      openNode(node.id, left, top, width, height);
+                      openNode(node.id, left, top, width, height, node.shape);
                     }
                   }}
-                  className={`absolute contain-layout transition-[left,top,width,height] duration-400 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  className={`absolute contain-layout transition-[left,top,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                     isExpanded ? 'z-30' : 'z-20 cursor-pointer'
                   }`}
                 >
