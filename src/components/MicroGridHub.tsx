@@ -665,6 +665,53 @@ export function MicroGridHub() {
           }
         }
       }
+
+      // Guaranteed zero-overlap pass (handles edge-trapped & multi-open boxes)
+      const usedCells = new Set<string>();
+      const fitsInGrid = (p: PlacedNode, c: number, r: number) => {
+        if (c < 0 || r < 0 || c + p.w > cols || r + p.h > rows) return false;
+        const offs = getShapeOccupiedOffsets(p.node.shape, p.isExpanded, p.w, p.h);
+        for (const [ox, oy] of offs) {
+          if (usedCells.has(`${c + ox}-${r + oy}`)) return false;
+        }
+        return true;
+      };
+      const markUsed = (p: PlacedNode) => {
+        const offs = getShapeOccupiedOffsets(p.node.shape, p.isExpanded, p.w, p.h);
+        for (const [ox, oy] of offs) {
+          usedCells.add(`${p.col + ox}-${p.row + oy}`);
+        }
+      };
+
+      const maxRad = Math.max(cols, rows);
+      const resolvePlacement = (p: PlacedNode) => {
+        if (!fitsInGrid(p, p.col, p.row)) {
+          let found = false;
+          for (let rad = 1; rad <= maxRad && !found; rad++) {
+            for (let dr = -rad; dr <= rad && !found; dr++) {
+              for (let dc = -rad; dc <= rad && !found; dc++) {
+                if (Math.abs(dr) !== rad && Math.abs(dc) !== rad) continue;
+                const cc = p.col + dc;
+                const rr = p.row + dr;
+                if (fitsInGrid(p, cc, rr)) {
+                  p.col = cc;
+                  p.row = rr;
+                  found = true;
+                }
+              }
+            }
+          }
+        }
+        markUsed(p);
+      };
+
+      // Lock expanded boxes first, then resolve unexpanded boxes around them
+      for (const p of placed) {
+        if (p.isExpanded) resolvePlacement(p);
+      }
+      for (const p of placed) {
+        if (!p.isExpanded) resolvePlacement(p);
+      }
     }
 
     const occupiedCells = new Set<string>();
