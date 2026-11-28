@@ -7,18 +7,18 @@ import {
   Pause,
   Play,
   Repeat,
-  RotateCcw,
   Shuffle,
   SlidersHorizontal,
 } from 'lucide-react';
 import { LavaBackground } from './LavaBackground';
 import {
-  DEFAULT_WIPE_SETTINGS,
+  LOCKED_WIPE_BAND_PX,
+  LOCKED_WIPE_CUBE_OPACITY,
   LOCKED_WIPE_DURATION_MS,
+  LOCKED_WIPE_RIPPLE_INTENSITY,
   RippleTransitionOverlay,
   type RippleTransitionState,
   type WipeSettings,
-  type WipeStyle,
 } from './RippleTransitionOverlay';
 
 const GAP = 5;
@@ -106,7 +106,6 @@ function LabGridLayer({
 
 export function WipeLabView({
   wipeSettings,
-  onUpdateWipeSettings,
   onNavigate,
 }: WipeLabViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -437,127 +436,37 @@ export function WipeLabView({
               </div>
             </div>
 
-            {/* Transition Style */}
-            <div>
-              <p className="font-mono text-[10px] uppercase tracking-wider text-neutral-400 mb-1">
-                Transition Style
+            {/* Locked Screen Wipe Preset */}
+            <div className="rounded-lg bg-white/[0.03] border border-white/10 p-2.5 font-mono text-[10px] space-y-1">
+              <p className="text-[9px] uppercase tracking-wider text-neutral-400">
+                Locked Transition Preset
               </p>
-              <div className="grid grid-cols-5 gap-1">
-                {(
-                  [
-                    { id: 'pulse', label: 'Pulse' },
-                    { id: 'shrink', label: 'Shrink' },
-                    { id: 'spin', label: 'Spin' },
-                    { id: 'iris', label: 'Iris' },
-                    { id: 'scatter', label: 'Scatter' },
-                  ] as { id: WipeStyle; label: string }[]
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => onUpdateWipeSettings({ ...wipeSettings, style: opt.id })}
-                    className={`py-1 rounded-lg font-mono text-[10px] transition-colors ${
-                      wipeSettings.style === opt.id
-                        ? 'bg-[#ff4d4d] text-white font-semibold'
-                        : 'bg-neutral-900 text-neutral-400 hover:text-white'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Sliders */}
-            <div className="space-y-2 font-mono text-[10px]">
-              <label className="block">
-                <div className="flex justify-between text-neutral-300 mb-0.5">
-                  <span>Ripple Count</span>
-                  <span className="text-[#ff4d4d]">{wipeSettings.rippleCount}</span>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-neutral-300">
+                <div className="flex justify-between">
+                  <span>Style</span>
+                  <span className="text-[#ff4d4d]">Pulse</span>
                 </div>
-                <input
-                  type="range"
-                  min={1}
-                  max={5}
-                  step={1}
-                  value={wipeSettings.rippleCount}
-                  onChange={(e) =>
-                    onUpdateWipeSettings({ ...wipeSettings, rippleCount: Number(e.target.value) })
-                  }
-                  className="w-full accent-[#ff4d4d]"
-                />
-              </label>
-
-              <label className="block">
-                <div className="flex justify-between text-neutral-300 mb-0.5">
-                  <span>Wave Band Width</span>
-                  <span className="text-[#ff4d4d]">{wipeSettings.bandPx}px</span>
+                <div className="flex justify-between">
+                  <span>Duration</span>
+                  <span className="text-[#ff4d4d]">{LOCKED_WIPE_DURATION_MS}ms</span>
                 </div>
-                <input
-                  type="range"
-                  min={40}
-                  max={260}
-                  step={10}
-                  value={wipeSettings.bandPx}
-                  onChange={(e) =>
-                    onUpdateWipeSettings({ ...wipeSettings, bandPx: Number(e.target.value) })
-                  }
-                  className="w-full accent-[#ff4d4d]"
-                />
-              </label>
-
-              <div className="grid grid-cols-2 gap-2">
-                <label className="block">
-                  <div className="flex justify-between text-neutral-300 mb-0.5">
-                    <span>Cube Ripple</span>
-                    <span className="text-[#ff4d4d]">{wipeSettings.rippleIntensity.toFixed(1)}x</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.2}
-                    max={1.5}
-                    step={0.1}
-                    value={wipeSettings.rippleIntensity}
-                    onChange={(e) =>
-                      onUpdateWipeSettings({
-                        ...wipeSettings,
-                        rippleIntensity: Number(e.target.value),
-                      })
-                    }
-                    className="w-full accent-[#ff4d4d]"
-                  />
-                </label>
-
-                <label className="block">
-                  <div className="flex justify-between text-neutral-300 mb-0.5">
-                    <span>Flip Opacity</span>
-                    <span className="text-[#ff4d4d]">{Math.round(wipeSettings.cubeOpacity * 100)}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.3}
-                    max={1}
-                    step={0.05}
-                    value={wipeSettings.cubeOpacity}
-                    onChange={(e) =>
-                      onUpdateWipeSettings({ ...wipeSettings, cubeOpacity: Number(e.target.value) })
-                    }
-                    className="w-full accent-[#ff4d4d]"
-                  />
-                </label>
+                <div className="flex justify-between">
+                  <span>Ripples</span>
+                  <span className="text-[#ff4d4d]">1</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Band</span>
+                  <span className="text-[#ff4d4d]">{LOCKED_WIPE_BAND_PX}px</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Ripple</span>
+                  <span className="text-[#ff4d4d]">{LOCKED_WIPE_RIPPLE_INTENSITY}x</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Opacity</span>
+                  <span className="text-[#ff4d4d]">{Math.round(LOCKED_WIPE_CUBE_OPACITY * 100)}%</span>
+                </div>
               </div>
-            </div>
-
-            {/* Reset */}
-            <div className="flex justify-end pt-1 border-t border-white/10">
-              <button
-                type="button"
-                onClick={() => onUpdateWipeSettings(DEFAULT_WIPE_SETTINGS)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-neutral-900 hover:bg-neutral-800 text-neutral-300 font-mono text-[10px]"
-              >
-                <RotateCcw className="w-2.5 h-2.5" />
-                <span>Reset Defaults</span>
-              </button>
             </div>
           </div>
         )}

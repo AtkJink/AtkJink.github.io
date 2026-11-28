@@ -337,25 +337,8 @@ export function MicroGridHub({
     view === 'workshop' ? `ws-${workshopCategory}` : null
   );
   const [dragFx, setDragFx] = useState<DragFxMode>('ghost');
-  const [rippleCollide, setRippleCollide] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('atkjink_ripple_collide') === 'true';
-    } catch {
-      return false;
-    }
-  });
-  const rippleCollideRef = useRef(rippleCollide);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-
-  useEffect(() => {
-    rippleCollideRef.current = rippleCollide;
-    try {
-      localStorage.setItem('atkjink_ripple_collide', String(rippleCollide));
-    } catch {
-      // Ignore storage errors
-    }
-  }, [rippleCollide]);
 
   const [customPositions, setCustomPositions] = useState<Record<string, { col: number; row: number }>>(
     () => readStoredPositions(storageKey)
@@ -438,10 +421,7 @@ export function MicroGridHub({
       const nextActiveKeys = new Set<string>();
 
       cubeRefs.current.forEach((item, key) => {
-        const collide = rippleCollideRef.current;
         let boost = 0;
-        let netWave = 0;
-
         for (const w of active) {
           const progress = Math.max(0, Math.min(1, (t - w.startTime) / w.duration));
           const waveR = (1 - Math.pow(1 - progress, 2)) * w.maxRadius;
@@ -450,44 +430,9 @@ export function MicroGridHub({
           const diff = Math.abs(dist - waveR);
           if (diff < band) {
             const fadeOut = Math.pow(1 - progress, 1.8);
-            const env = (1 - diff / band) * fadeOut;
-            if (collide) {
-              // Real wave interference: crest at center (+), trough at edges (-)
-              netWave += Math.cos((diff / band) * Math.PI) * env;
-            } else if (env > boost) {
-              boost = env;
-            }
+            const strength = (1 - diff / band) * fadeOut;
+            if (strength > boost) boost = strength;
           }
-        }
-
-        if (collide) {
-          if (netWave > 0.015) {
-            const s = 1 + Math.min(0.42, netWave * 0.18);
-            const peakGlow = netWave > 1.05 ? Math.min(1, (netWave - 1.05) * 0.9) : 0;
-            const rCol = 255;
-            const gCol = Math.round(77 + peakGlow * 120);
-            const bCol = Math.round(77 + peakGlow * 120);
-            item.inner.style.transform = `scale(${s.toFixed(3)})`;
-            item.inner.style.borderColor = `rgba(${rCol}, ${gCol}, ${bCol}, ${Math.min(
-              1,
-              0.15 + netWave * 0.68
-            ).toFixed(2)})`;
-            item.inner.style.backgroundColor = `rgba(${Math.round(
-              55 + peakGlow * 75
-            )}, 16, 22, ${Math.min(0.95, netWave * 0.78).toFixed(2)})`;
-            nextActiveKeys.add(key);
-          } else if (netWave < -0.03) {
-            const s = 1 + Math.max(-0.14, netWave * 0.1);
-            item.inner.style.transform = `scale(${s.toFixed(3)})`;
-            item.inner.style.borderColor = '';
-            item.inner.style.backgroundColor = '';
-            nextActiveKeys.add(key);
-          } else if (prevActiveKeys.has(key)) {
-            item.inner.style.transform = '';
-            item.inner.style.borderColor = '';
-            item.inner.style.backgroundColor = '';
-          }
-          return;
         }
 
         if (boost > 0.015) {
@@ -1138,28 +1083,6 @@ export function MicroGridHub({
             </div>
           </div>
 
-          <div className="flex items-center justify-between pt-1 border-t border-white/10">
-            <div>
-              <p className="font-mono text-[11px] text-neutral-200">Ripple Collision</p>
-              <p className="font-mono text-[9px] text-neutral-500">Waves interfere &amp; amplify</p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={rippleCollide}
-              onClick={() => setRippleCollide((v) => !v)}
-              className={`w-9 h-5 rounded-full transition-colors p-0.5 ${
-                rippleCollide ? 'bg-[#ff4d4d]' : 'bg-neutral-800'
-              }`}
-            >
-              <span
-                className={`block w-4 h-4 rounded-full bg-white transition-transform ${
-                  rippleCollide ? 'translate-x-4' : 'translate-x-0'
-                }`}
-              />
-            </button>
-          </div>
-
           {hasCustomPositions && (
             <button
               type="button"
@@ -1226,7 +1149,6 @@ export function MicroGridHub({
                 existing.baseOpacity = cube.opacity;
               }
             }}
-            onClick={() => triggerCubeRipple(cube.homeX, cube.homeY, cellW, cellH)}
             style={{
               left: cube.homeX,
               top: cube.homeY,
@@ -1235,7 +1157,7 @@ export function MicroGridHub({
               opacity: cube.opacity,
               transform: `translate3d(${cube.dx.toFixed(1)}px, ${cube.dy.toFixed(1)}px, 0) rotate(${cube.rotDeg.toFixed(1)}deg) scale(${cube.currentScale.toFixed(3)})`,
             }}
-            className="absolute z-10 cursor-pointer transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            className="absolute z-10 transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
           >
             <div
               ref={(inner) => {

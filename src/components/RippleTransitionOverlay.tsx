@@ -1,10 +1,12 @@
 import { type RefObject, useEffect, useId, useMemo, useRef } from 'react';
 
 const GAP = 5;
-const WIPE_SETTINGS_STORAGE_KEY = 'atkjink_wipe_settings';
-export const LOCKED_WIPE_DURATION_MS = 1200;
+export const LOCKED_WIPE_DURATION_MS = 1000;
+export const LOCKED_WIPE_BAND_PX = 120;
+export const LOCKED_WIPE_RIPPLE_INTENSITY = 1.5;
+export const LOCKED_WIPE_CUBE_OPACITY = 0.4;
 
-export type WipeStyle = 'pulse' | 'shrink' | 'spin' | 'iris' | 'scatter';
+export type WipeStyle = 'pulse';
 
 export interface WipeSettings {
   durationMs: number;
@@ -17,36 +19,19 @@ export interface WipeSettings {
 
 export const DEFAULT_WIPE_SETTINGS: WipeSettings = {
   durationMs: LOCKED_WIPE_DURATION_MS,
-  bandPx: 120,
+  bandPx: LOCKED_WIPE_BAND_PX,
   style: 'pulse',
-  rippleCount: 2,
-  rippleIntensity: 1,
-  cubeOpacity: 1,
+  rippleCount: 1,
+  rippleIntensity: LOCKED_WIPE_RIPPLE_INTENSITY,
+  cubeOpacity: LOCKED_WIPE_CUBE_OPACITY,
 };
 
 export function loadWipeSettings(): WipeSettings {
-  try {
-    const raw = localStorage.getItem(WIPE_SETTINGS_STORAGE_KEY);
-    if (!raw) return DEFAULT_WIPE_SETTINGS;
-    return {
-      ...DEFAULT_WIPE_SETTINGS,
-      ...JSON.parse(raw),
-      durationMs: LOCKED_WIPE_DURATION_MS,
-    };
-  } catch {
-    return DEFAULT_WIPE_SETTINGS;
-  }
+  return DEFAULT_WIPE_SETTINGS;
 }
 
-export function saveWipeSettings(settings: WipeSettings): void {
-  try {
-    localStorage.setItem(
-      WIPE_SETTINGS_STORAGE_KEY,
-      JSON.stringify({ ...settings, durationMs: LOCKED_WIPE_DURATION_MS })
-    );
-  } catch {
-    // Ignore storage errors
-  }
+export function saveWipeSettings(_settings: WipeSettings): void {
+  // Preset is locked
 }
 
 export interface RippleTransitionState {
@@ -69,60 +54,17 @@ interface TileMeta {
   key: string;
   left: number;
   top: number;
+  maskX: number;
+  maskY: number;
+  maskW: number;
+  maskH: number;
   dist: number;
-  nx: number;
-  ny: number;
-}
-
-function applyTileStyle(
-  el: HTMLDivElement,
-  style: WipeStyle,
-  local: number,
-  boost: number,
-  intensity: number,
-  nx: number,
-  ny: number
-) {
-  if (style === 'shrink') {
-    const s = Math.max(0.06, Math.abs(Math.cos(local * Math.PI)) * (1 + boost * 0.1 * intensity));
-    el.style.transform = `scale(${s.toFixed(3)})`;
-    el.style.clipPath = '';
-    return;
-  }
-  if (style === 'spin') {
-    const deg = local * 180;
-    const s = 1 + boost * 0.18 * intensity;
-    el.style.transform = `rotate(${deg.toFixed(1)}deg) scale(${s.toFixed(3)})`;
-    el.style.clipPath = '';
-    return;
-  }
-  if (style === 'iris') {
-    const inset = (Math.sin(local * Math.PI) * 44).toFixed(1);
-    const s = 1 + boost * 0.12 * intensity;
-    el.style.transform = `scale(${s.toFixed(3)})`;
-    el.style.clipPath = `inset(${inset}% round 4px)`;
-    return;
-  }
-  if (style === 'scatter') {
-    const push = Math.sin(local * Math.PI) * 14 * intensity;
-    const rot = Math.sin(local * Math.PI) * 18 * (nx >= 0 ? 1 : -1);
-    const s = 1 - Math.sin(local * Math.PI) * 0.22;
-    el.style.transform = `translate3d(${(nx * push).toFixed(1)}px, ${(ny * push).toFixed(
-      1
-    )}px, 0) rotate(${rot.toFixed(1)}deg) scale(${s.toFixed(3)})`;
-    el.style.clipPath = '';
-    return;
-  }
-  // 'pulse'
-  const s = 1 + boost * 0.24 * intensity;
-  el.style.transform = `scale(${s.toFixed(3)})`;
-  el.style.clipPath = '';
+  phase: -1 | 0 | 1;
 }
 
 export function RippleTransitionOverlay({
   transition,
   revealRef,
-  settings = DEFAULT_WIPE_SETTINGS,
   paused = false,
   progress,
   onProgressChange,
@@ -132,18 +74,15 @@ export function RippleTransitionOverlay({
   const maskId = `wipe-mask-${rawMaskId.replace(/:/g, '')}`;
 
   const tileRefs = useRef<Map<string, HTMLDivElement>>(new Map());
-  const blockerRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const maskRectRefs = useRef<Map<string, SVGRectElement>>(new Map());
   const onCompleteRef = useRef(onComplete);
   const onProgressRef = useRef(onProgressChange);
-  const settingsRef = useRef(settings);
   const progressRef = useRef(progress ?? 0);
 
   useEffect(() => {
     onCompleteRef.current = onComplete;
     onProgressRef.current = onProgressChange;
-    settingsRef.current = settings;
-  }, [onComplete, onProgressChange, settings]);
+  }, [onComplete, onProgressChange]);
 
   useEffect(() => {
     if (typeof progress === 'number') {
@@ -163,6 +102,7 @@ export function RippleTransitionOverlay({
     const rows = Math.max(8, Math.floor((innerH + GAP) / (target + GAP)));
     const cellW = (innerW - GAP * (cols - 1)) / cols;
     const cellH = (innerH - GAP * (rows - 1)) / rows;
+    const halfGap = GAP / 2 + 1;
 
     const tiles: TileMeta[] = [];
     let maxDist = 1;
@@ -172,17 +112,25 @@ export function RippleTransitionOverlay({
         const top = pad + r * (cellH + GAP);
         const cx = left + cellW / 2;
         const cy = top + cellH / 2;
-        const dx = cx - transition.originX;
-        const dy = cy - transition.originY;
-        const dist = Math.hypot(dx, dy);
+        const dist = Math.hypot(cx - transition.originX, cy - transition.originY);
         if (dist > maxDist) maxDist = dist;
+
+        // Mask rect spans full cell + gap (and viewport edges) so old cubes never bleed through gaps
+        const maskX = c === 0 ? 0 : left - halfGap;
+        const maskY = r === 0 ? 0 : top - halfGap;
+        const maskRight = c === cols - 1 ? width : left + cellW + halfGap;
+        const maskBottom = r === rows - 1 ? height : top + cellH + halfGap;
+
         tiles.push({
           key: `${c}-${r}`,
           left,
           top,
+          maskX,
+          maskY,
+          maskW: maskRight - maskX,
+          maskH: maskBottom - maskY,
           dist,
-          nx: dist > 0.1 ? dx / dist : 0,
-          ny: dist > 0.1 ? dy / dist : 0,
+          phase: -1,
         });
       }
     }
@@ -191,67 +139,58 @@ export function RippleTransitionOverlay({
   }, [transition]);
 
   const applyFrame = useMemo(() => {
-    return (p: number, currentLayout: NonNullable<typeof layout>, cfg: WipeSettings) => {
-      const band = Math.max(24, cfg.bandPx);
-      const count = Math.max(1, Math.min(5, Math.round(cfg.rippleCount)));
-      const ringSpacing = band * 1.15;
-      const totalTail = (count - 1) * ringSpacing;
-      const maxTravel = currentLayout.maxDist + band * 1.35 + totalTail;
-      const primaryWaveR = p * maxTravel;
+    return (p: number, currentLayout: NonNullable<typeof layout>, forceAll = false) => {
+      const band = LOCKED_WIPE_BAND_PX;
+      const maxTravel = currentLayout.maxDist + band * 1.25;
+      const waveR = p * maxTravel;
 
-      currentLayout.tiles.forEach((tile) => {
-        const el = tileRefs.current.get(tile.key);
-        const blocker = blockerRefs.current.get(tile.key);
-        const maskRect = maskRectRefs.current.get(tile.key);
+      for (let i = 0; i < currentLayout.tiles.length; i++) {
+        const tile = currentLayout.tiles[i];
+        const signed = waveR - tile.dist;
 
-        const primarySigned = primaryWaveR - tile.dist;
-
-        // Swap old -> new cleanly at midpoint of primary wave
-        if (maskRect) {
-          maskRect.setAttribute('fill-opacity', primarySigned >= 0 ? '1' : '0');
-        }
-
-        // Solid #050506 blocker prevents ANY old cube glow/border bleed-through while primary wave is on this cell
-        const inPrimaryBand = primarySigned > -band && primarySigned < band;
-        if (blocker) {
-          blocker.style.opacity = inPrimaryBand ? '1' : '0';
-        }
-
-        // Compute strongest ripple across 1..count waves
-        let bestBoost = 0;
-        let bestLocal = 0;
-        let active = false;
-
-        for (let i = 0; i < count; i++) {
-          const waveR = primaryWaveR - i * ringSpacing;
-          const signed = waveR - tile.dist;
-          if (signed > -band && signed < band) {
-            const boost = 1 - Math.abs(signed) / band;
-            if (boost > bestBoost) {
-              bestBoost = boost;
-              bestLocal = (signed + band) / (band * 2);
-              active = true;
-            }
+        if (signed <= -band) {
+          if (forceAll || tile.phase !== -1) {
+            tile.phase = -1;
+            const maskRect = maskRectRefs.current.get(tile.key);
+            const el = tileRefs.current.get(tile.key);
+            if (maskRect) maskRect.setAttribute('fill-opacity', '0');
+            if (el) el.style.opacity = '0';
           }
+          continue;
         }
 
-        if (!el) return;
-
-        if (!active) {
-          el.style.opacity = '0';
-          return;
+        if (signed >= band) {
+          if (forceAll || tile.phase !== 1) {
+            tile.phase = 1;
+            const maskRect = maskRectRefs.current.get(tile.key);
+            const el = tileRefs.current.get(tile.key);
+            if (maskRect) maskRect.setAttribute('fill-opacity', '1');
+            if (el) el.style.opacity = '0';
+          }
+          continue;
         }
 
-        const borderAlpha = Math.min(1, (0.25 + bestBoost * 0.75) * cfg.rippleIntensity);
-        const bgMix = Math.min(1, bestBoost * cfg.rippleIntensity);
+        tile.phase = 0;
+        const maskRect = maskRectRefs.current.get(tile.key);
+        const el = tileRefs.current.get(tile.key);
+        if (maskRect) {
+          maskRect.setAttribute('fill-opacity', signed >= 0 ? '1' : '0');
+        }
 
-        el.style.opacity = `${cfg.cubeOpacity}`;
-        applyTileStyle(el, cfg.style, bestLocal, bestBoost, cfg.rippleIntensity, tile.nx, tile.ny);
-        el.style.borderColor = `rgba(255, 77, 77, ${borderAlpha.toFixed(2)})`;
-        el.style.backgroundColor = `rgb(${Math.round(13 + bgMix * 48)}, ${Math.round(
-          9 + bgMix * 8
-        )}, ${Math.round(11 + bgMix * 12)})`;
-      });
+        if (el) {
+          const boost = 1 - Math.abs(signed) / band;
+          const scale = 1 + boost * 0.24 * LOCKED_WIPE_RIPPLE_INTENSITY;
+          const borderAlpha = Math.min(1, (0.25 + boost * 0.75) * LOCKED_WIPE_RIPPLE_INTENSITY);
+          const bgMix = Math.min(1, boost * LOCKED_WIPE_RIPPLE_INTENSITY);
+
+          el.style.opacity = `${LOCKED_WIPE_CUBE_OPACITY}`;
+          el.style.transform = `scale(${scale.toFixed(3)})`;
+          el.style.borderColor = `rgba(255, 77, 77, ${borderAlpha.toFixed(2)})`;
+          el.style.backgroundColor = `rgb(${Math.round(13 + bgMix * 48)}, ${Math.round(
+            9 + bgMix * 8
+          )}, ${Math.round(11 + bgMix * 12)})`;
+        }
+      }
     };
   }, []);
 
@@ -276,7 +215,7 @@ export function RippleTransitionOverlay({
     if (!transition || !layout) return;
 
     if (paused) {
-      applyFrame(progressRef.current, layout, settings);
+      applyFrame(progressRef.current, layout, true);
       return;
     }
 
@@ -290,7 +229,7 @@ export function RippleTransitionOverlay({
       progressRef.current = p;
       onProgressRef.current?.(p);
 
-      applyFrame(p, layout, settingsRef.current);
+      applyFrame(p, layout);
 
       if (p < 1) {
         rafId = requestAnimationFrame(tick);
@@ -301,7 +240,7 @@ export function RippleTransitionOverlay({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [transition, layout, paused, settings, progress, applyFrame]);
+  }, [transition, layout, paused, progress, applyFrame]);
 
   if (!transition || !layout) return null;
 
@@ -330,11 +269,10 @@ export function RippleTransitionOverlay({
                   if (el) maskRectRefs.current.set(tile.key, el);
                   else maskRectRefs.current.delete(tile.key);
                 }}
-                x={tile.left - 1}
-                y={tile.top - 1}
-                width={layout.cellW + 2}
-                height={layout.cellH + 2}
-                rx={4}
+                x={tile.maskX}
+                y={tile.maskY}
+                width={tile.maskW}
+                height={tile.maskH}
                 fill="white"
                 fillOpacity={0}
               />
@@ -342,27 +280,6 @@ export function RippleTransitionOverlay({
           </mask>
         </defs>
       </svg>
-
-      {/* Solid blocker layer prevents old cubes from bleeding around shrinking/spinning tiles */}
-      <div className="fixed inset-0 z-[99] pointer-events-none overflow-hidden">
-        {layout.tiles.map((tile) => (
-          <div
-            key={`b-${tile.key}`}
-            ref={(el) => {
-              if (el) blockerRefs.current.set(tile.key, el);
-              else blockerRefs.current.delete(tile.key);
-            }}
-            style={{
-              left: tile.left - 1,
-              top: tile.top - 1,
-              width: layout.cellW + 2,
-              height: layout.cellH + 2,
-              opacity: 0,
-            }}
-            className="absolute bg-[#050506]"
-          />
-        ))}
-      </div>
 
       <div className="fixed inset-0 z-[100] pointer-events-none overflow-hidden">
         {layout.tiles.map((tile) => (
@@ -378,6 +295,7 @@ export function RippleTransitionOverlay({
               width: layout.cellW,
               height: layout.cellH,
               opacity: 0,
+              willChange: 'transform, opacity',
             }}
             className="absolute rounded-[4px] border"
           />
