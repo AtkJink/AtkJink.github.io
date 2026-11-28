@@ -4,6 +4,8 @@ import {
   Eraser,
   Grid,
   MousePointerClick,
+  Pause,
+  Play,
   Repeat,
   RotateCcw,
   Shuffle,
@@ -12,6 +14,7 @@ import {
 import { LavaBackground } from './LavaBackground';
 import {
   DEFAULT_WIPE_SETTINGS,
+  LOCKED_WIPE_DURATION_MS,
   RippleTransitionOverlay,
   type RippleTransitionState,
   type WipeFlipAxis,
@@ -89,8 +92,8 @@ function LabGridLayer({
             className={`absolute rounded-[4px] border transition-colors duration-150 ${
               isPlaced
                 ? isWindowA
-                  ? 'bg-gradient-to-br from-[#3a1217] via-[#200c10] to-[#11090b] border-[#ff4d4d] shadow-[0_0_16px_rgba(255,77,77,0.28)]'
-                  : 'bg-gradient-to-br from-[#e5e5e5] via-[#a3a3a3] to-[#525252] border-white shadow-[0_0_16px_rgba(255,255,255,0.22)]'
+                  ? 'bg-gradient-to-br from-[#3a1217] via-[#200c10] to-[#11090b] border-[#ff4d4d]'
+                  : 'bg-gradient-to-br from-[#e5e5e5] via-[#a3a3a3] to-[#525252] border-white'
                 : 'bg-[#0d090b]/85 border-[#261418]/80 hover:border-[#ff4d4d]/45'
             }`}
             aria-label={`Grid cell ${cell.key}`}
@@ -113,6 +116,8 @@ export function WipeLabView({
   const [activeWindow, setActiveWindow] = useState<LabWindowId>('A');
   const [prevWindow, setPrevWindow] = useState<LabWindowId | null>(null);
   const [labTransition, setLabTransition] = useState<RippleTransitionState | null>(null);
+  const [isPaused, setIsPaused] = useState(false);
+  const [wipeProgress, setWipeProgress] = useState(0);
 
   const [clickMode, setClickMode] = useState<ClickMode>('place');
   const [panelCollapsed, setPanelCollapsed] = useState(false);
@@ -142,11 +147,24 @@ export function WipeLabView({
   const activeCubes = activeWindow === 'A' ? cubesA : cubesB;
   const setActiveCubes = activeWindow === 'A' ? setCubesA : setCubesB;
 
-  const swapWindows = (origin: { x: number; y: number }) => {
+  const swapWindows = (origin: { x: number; y: number }, startPaused = false) => {
     if (labTransition) return;
     setPrevWindow(activeWindow);
     setActiveWindow((prev) => (prev === 'A' ? 'B' : 'A'));
+    setWipeProgress(startPaused ? 0.38 : 0);
+    setIsPaused(startPaused);
     setLabTransition({ id: Date.now(), originX: origin.x, originY: origin.y });
+  };
+
+  const togglePause = () => {
+    if (!labTransition) {
+      swapWindows(
+        { x: window.innerWidth / 2, y: window.innerHeight / 2 },
+        true
+      );
+      return;
+    }
+    setIsPaused((prev) => !prev);
   };
 
   const toggleCell = (key: string) => {
@@ -199,7 +217,7 @@ export function WipeLabView({
       <LavaBackground />
 
       <div ref={containerRef} className="relative w-full h-full">
-        {/* Previous window stays underneath outside the wave during transition */}
+        {/* Previous window stays underneath outside the flipped cubes */}
         {labTransition && prevWindow && (
           <div className="absolute inset-0 z-0 pointer-events-none">
             <LabGridLayer
@@ -213,7 +231,7 @@ export function WipeLabView({
           </div>
         )}
 
-        {/* Active window is revealed smoothly behind the traveling wave */}
+        {/* Active window is masked per-cube as each cube crosses 90deg */}
         <div ref={revealRef} className="absolute inset-0 z-10">
           <LabGridLayer
             cells={cells}
@@ -237,14 +255,19 @@ export function WipeLabView({
         transition={labTransition}
         revealRef={revealRef}
         settings={wipeSettings}
+        paused={isPaused}
+        progress={wipeProgress}
+        onProgressChange={setWipeProgress}
         onComplete={() => {
           setLabTransition(null);
           setPrevWindow(null);
+          setIsPaused(false);
+          setWipeProgress(0);
         }}
       />
 
-      {/* Top-left Window Indicator & Back Button */}
-      <div className="fixed top-3 left-3 z-40 flex items-center gap-2">
+      {/* Top-left Window Indicator & Quick Actions */}
+      <div className="fixed top-3 left-3 z-40 flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={(e) => onNavigate('#/', { x: e.clientX, y: e.clientY })}
@@ -267,10 +290,24 @@ export function WipeLabView({
         <button
           type="button"
           onClick={(e) => swapWindows({ x: e.clientX, y: e.clientY })}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#ff4d4d] hover:opacity-90 text-white font-mono text-xs font-semibold shadow-[0_0_20px_rgba(255,77,77,0.35)] transition-opacity"
+          disabled={Boolean(labTransition)}
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#ff4d4d] hover:opacity-90 disabled:opacity-50 text-white font-mono text-xs font-semibold shadow-xl transition-opacity"
         >
           <Repeat className="w-3.5 h-3.5" />
           <span>Swap A ↔ B</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={togglePause}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full backdrop-blur-md border font-mono text-xs font-semibold shadow-xl transition-colors ${
+            isPaused
+              ? 'bg-[#ff4d4d]/20 border-[#ff4d4d] text-[#ff4d4d]'
+              : 'bg-[#0b0a0d]/92 border-neutral-700 hover:border-[#ff4d4d] text-neutral-200'
+          }`}
+        >
+          {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+          <span>{isPaused ? 'Resume' : labTransition ? 'Pause' : 'Freeze Frame'}</span>
         </button>
       </div>
 
@@ -292,6 +329,55 @@ export function WipeLabView({
 
         {!panelCollapsed && (
           <div className="p-3.5 space-y-3 text-xs">
+            {/* Wave Scrubber (always inspectable when paused or running) */}
+            <div className="rounded-lg bg-white/[0.03] border border-white/10 p-2.5 space-y-1.5 font-mono text-[10px]">
+              <div className="flex items-center justify-between">
+                <span className="text-neutral-300">
+                  Wave Scrubber {labTransition ? (isPaused ? '(Paused)' : '(Playing)') : '(Idle)'}
+                </span>
+                <span className="text-[#ff4d4d]">{Math.round(wipeProgress * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                value={wipeProgress}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  if (!labTransition) {
+                    setPrevWindow(activeWindow);
+                    setActiveWindow((prev) => (prev === 'A' ? 'B' : 'A'));
+                    setLabTransition({
+                      id: Date.now(),
+                      originX: window.innerWidth / 2,
+                      originY: window.innerHeight / 2,
+                    });
+                  }
+                  setIsPaused(true);
+                  setWipeProgress(val);
+                }}
+                className="w-full accent-[#ff4d4d]"
+              />
+              <div className="flex items-center justify-between text-[9px] text-neutral-500">
+                <span>Duration locked: {LOCKED_WIPE_DURATION_MS}ms</span>
+                {labTransition && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLabTransition(null);
+                      setPrevWindow(null);
+                      setIsPaused(false);
+                      setWipeProgress(0);
+                    }}
+                    className="text-[#ff4d4d] hover:underline"
+                  >
+                    End Wipe
+                  </button>
+                )}
+              </div>
+            </div>
+
             {/* Click Mode + Presets */}
             <div className="space-y-1.5">
               <p className="font-mono text-[10px] uppercase tracking-wider text-neutral-400">
@@ -384,24 +470,6 @@ export function WipeLabView({
 
             {/* Sliders */}
             <div className="space-y-2 font-mono text-[10px]">
-              <label className="block">
-                <div className="flex justify-between text-neutral-300 mb-0.5">
-                  <span>Wave Duration</span>
-                  <span className="text-[#ff4d4d]">{wipeSettings.durationMs}ms</span>
-                </div>
-                <input
-                  type="range"
-                  min={250}
-                  max={1800}
-                  step={20}
-                  value={wipeSettings.durationMs}
-                  onChange={(e) =>
-                    onUpdateWipeSettings({ ...wipeSettings, durationMs: Number(e.target.value) })
-                  }
-                  className="w-full accent-[#ff4d4d]"
-                />
-              </label>
-
               <label className="block">
                 <div className="flex justify-between text-neutral-300 mb-0.5">
                   <span>Wave Band Width</span>
