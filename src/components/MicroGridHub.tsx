@@ -169,7 +169,7 @@ export function MicroGridHub() {
 
   const [boxSize, setBoxSize] = useState({ width: 1200, height: 720 });
   const [expandedIds, setExpandedIds] = useState<string[]>([]);
-  const [hoverToOpen, setHoverToOpen] = useState(true);
+  const [hoverToOpen] = useState(false);
   const [dragFx] = useState<DragFxMode>('ghost');
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [statusIdx, setStatusIdx] = useState(0);
@@ -911,31 +911,17 @@ export function MicroGridHub() {
     <div className="relative w-full h-screen overflow-hidden bg-[#050506] text-neutral-100 p-1.5 sm:p-2 select-none">
       <LavaBackground />
 
-      {/* Bottom Controls: Open Mode + Reset Layout */}
-      {!gameMode && (
-        <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-50 flex items-center gap-1 p-1 rounded-full bg-[#0a090b]/90 backdrop-blur-xl border border-neutral-800/90 shadow-2xl">
+      {/* Reset Layout Pill (shown only when pieces have been moved) */}
+      {!gameMode && hasCustomPositions && (
+        <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-50 flex items-center p-1 rounded-full bg-[#0a090b]/90 backdrop-blur-xl border border-neutral-800/90 shadow-2xl">
           <button
             type="button"
-            onClick={() => setHoverToOpen((v) => !v)}
-            className={`px-3 py-1 rounded-full text-[11px] font-mono transition-all ${
-              hoverToOpen
-                ? 'bg-[#ff4d4d] text-white font-semibold shadow-sm'
-                : 'text-neutral-300 hover:text-white hover:bg-neutral-800/70'
-            }`}
+            onClick={() => setCustomPositions({})}
+            className="px-3 py-1 rounded-full text-[11px] font-mono text-neutral-300 hover:text-white hover:bg-neutral-800/70 transition-colors"
+            title="Reset dragged pieces to default positions"
           >
-            {hoverToOpen ? 'Open: Hover' : 'Open: Click'}
+            Reset Layout
           </button>
-
-          {hasCustomPositions && (
-            <button
-              type="button"
-              onClick={() => setCustomPositions({})}
-              className="px-2.5 py-1 rounded-full text-[11px] font-mono text-neutral-400 hover:text-white hover:bg-neutral-800/70 transition-colors"
-              title="Reset dragged pieces to default positions"
-            >
-              Reset
-            </button>
-          )}
         </div>
       )}
 
