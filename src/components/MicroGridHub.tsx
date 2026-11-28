@@ -514,9 +514,10 @@ export function MicroGridHub() {
 
     placedNodesRef.current = placed;
 
-    // Reserve occupied cells from the final placed positions so filler cubes react to drags & pushes
+    // Reserve occupied cells from the final placed positions (except a currently dragged piece,
+    // whose vacated cells fill back in as it moves away, while its live carried position absorbs cubes below it)
     const occupiedCells = new Set<string>();
-    const expandedRects: {
+    const absorbRects: {
       cx: number;
       cy: number;
       halfW: number;
@@ -524,17 +525,32 @@ export function MicroGridHub() {
     }[] = [];
 
     for (const p of placed) {
+      const isBeingDragged = dragState?.id === p.node.id;
       const offsets = getShapeOccupiedOffsets(p.node.shape, p.isExpanded, p.w, p.h);
-      for (const [dx, dy] of offsets) {
-        occupiedCells.add(`${p.col + dx}-${p.row + dy}`);
+
+      if (!isBeingDragged) {
+        for (const [dx, dy] of offsets) {
+          occupiedCells.add(`${p.col + dx}-${p.row + dy}`);
+        }
+      } else if (dragState) {
+        for (const [dx, dy] of offsets) {
+          const cx = (p.col + dx) * (cellW + GAP) + cellW / 2 + dragState.dx;
+          const cy = (p.row + dy) * (cellH + GAP) + cellH / 2 + dragState.dy;
+          absorbRects.push({
+            cx,
+            cy,
+            halfW: cellW * 0.62,
+            halfH: cellH * 0.62,
+          });
+        }
       }
 
-      if (p.isExpanded) {
+      if (p.isExpanded && !isBeingDragged) {
         const left = p.col * (cellW + GAP);
         const top = p.row * (cellH + GAP);
         const width = p.w * cellW + (p.w - 1) * GAP;
         const height = p.h * cellH + (p.h - 1) * GAP;
-        expandedRects.push({
+        absorbRects.push({
           cx: left + width / 2,
           cy: top + height / 2,
           halfW: width / 2,
@@ -583,12 +599,12 @@ export function MicroGridHub() {
       }
     }
 
-    if (expandedRects.length > 0) {
+    if (absorbRects.length > 0) {
       for (const cube of cubes) {
         const ccx = cube.x + cellW / 2;
         const ccy = cube.y + cellH / 2;
 
-        for (const rect of expandedRects) {
+        for (const rect of absorbRects) {
           const dx = rect.cx - ccx;
           const dy = rect.cy - ccy;
           if (Math.abs(dx) < rect.halfW && Math.abs(dy) < rect.halfH) {
@@ -616,7 +632,7 @@ export function MicroGridHub() {
     }));
 
     return { placedNodes: placed, fluidCubes: finalCubes };
-  }, [gridMetrics, expandedIds, customPositions]);
+  }, [gridMetrics, expandedIds, customPositions, dragState]);
 
   const openNode = (node: MicroNode, col: number, row: number) => {
     if (dragState || justDraggedRef.current) return;
