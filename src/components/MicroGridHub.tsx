@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowUpRight,
   Clock,
   Compass,
+  Cpu,
   Gamepad2,
+  GripHorizontal,
+  Image,
   Music,
+  Palette,
   Play,
   Settings,
   Tv,
@@ -17,7 +22,10 @@ import {
   getShapeBaseSpan,
   getShapeOccupiedOffsets,
   MICRO_NODES,
+  WORKSHOP_NODES,
+  WORKSHOP_SHOWCASE_DATA,
   type MicroNode,
+  type WorkshopCategoryId,
 } from '../data/microGridData';
 import { LavaBackground } from './LavaBackground';
 
@@ -32,7 +40,19 @@ const DRAG_FX_OPTIONS: { id: DragFxMode; label: string }[] = [
 const RIPPLE_SPEED = 0.65;
 const GAP = 5;
 const AUTO_CLOSE_MS = 5000;
-const POSITIONS_STORAGE_KEY = 'atkjink_hub_positions';
+
+function getPositionsStorageKey(view: 'main' | 'workshop'): string {
+  return view === 'workshop' ? 'atkjink_workshop_positions' : 'atkjink_hub_positions';
+}
+
+function readStoredPositions(key: string): Record<string, { col: number; row: number }> {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
 
 /** Isolated clock so 1-second ticks never re-render the grid */
 function LiveClockReadout() {
@@ -74,10 +94,128 @@ function NodeIcon({ name, className }: { name: MicroNode['iconName']; className?
       return <Music className={className} />;
     case 'compass':
       return <Compass className={className} />;
+    case 'palette':
+      return <Palette className={className} />;
+    case 'image':
+      return <Image className={className} />;
+    case 'cpu':
+      return <Cpu className={className} />;
+    case 'arrow-left':
+      return <ArrowLeft className={className} />;
     case 'settings':
     default:
       return <Settings className={className} />;
   }
+}
+
+function WorkshopStageContent({
+  categoryId,
+  onNavigate,
+}: {
+  categoryId: WorkshopCategoryId;
+  onNavigate?: (route: string) => void;
+}) {
+  const category = WORKSHOP_SHOWCASE_DATA[categoryId];
+  const [selectedItemId, setSelectedItemId] = useState<string>(category.items[0]?.id ?? '');
+
+  useEffect(() => {
+    setSelectedItemId(category.items[0]?.id ?? '');
+  }, [category]);
+
+  const activeItem = category.items.find((it) => it.id === selectedItemId) ?? category.items[0];
+
+  return (
+    <div className="flex flex-col h-full gap-3">
+      {/* Stage Header */}
+      <div className="flex items-start justify-between gap-3 shrink-0 border-b border-white/10 pb-2.5">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="px-1.5 py-0.5 rounded bg-[#ff4d4d]/15 border border-[#ff4d4d]/40 font-mono text-[10px] font-semibold text-[#ff4d4d]">
+              {category.shortCode}
+            </span>
+            <h2 className="font-display text-base sm:text-lg font-bold text-white truncate">
+              {category.title}
+            </h2>
+          </div>
+          <p className="font-mono text-[10px] sm:text-[11px] text-neutral-400 truncate mt-0.5">
+            {category.subtitle}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white/[0.04] border border-white/10 font-mono text-[10px] text-neutral-400">
+            <GripHorizontal className="w-3 h-3 text-[#ff4d4d]" />
+            Drag stage
+          </span>
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onNavigate('#/');
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-mono bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 hover:border-[#ff4d4d] text-neutral-200 transition-colors"
+            >
+              <ArrowLeft className="w-3 h-3 text-[#ff4d4d]" />
+              <span>Hub</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Featured / Selected Placeholder Preview */}
+      {activeItem && (
+        <div className="rounded-lg border border-[#ff4d4d]/30 bg-gradient-to-br from-[#1b0d10] via-[#110b0d] to-[#0a090b] p-3 shrink-0">
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <span className="font-mono text-[10px] uppercase tracking-wider text-[#ff4d4d]">
+              {activeItem.tag} · {activeItem.meta}
+            </span>
+            {activeItem.aspect && (
+              <span className="font-mono text-[10px] text-neutral-500">{activeItem.aspect}</span>
+            )}
+          </div>
+          <h3 className="font-display text-sm font-semibold text-white">{activeItem.title}</h3>
+          <p className="text-xs text-neutral-300 mt-1 leading-relaxed">{activeItem.summary}</p>
+        </div>
+      )}
+
+      {/* Placeholder Gallery Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 min-h-0 flex-1 overflow-y-auto pr-0.5">
+        {category.items.map((item) => {
+          const isSelected = activeItem?.id === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setSelectedItemId(item.id);
+              }}
+              className={`text-left rounded-lg border p-2.5 transition-all flex flex-col justify-between gap-1.5 ${
+                isSelected
+                  ? 'border-[#ff4d4d] bg-[#2a1014]/85 shadow-[0_0_16px_rgba(255,77,77,0.16)]'
+                  : 'border-white/10 bg-white/[0.03] hover:border-[#ff4d4d]/50 hover:bg-white/[0.06]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[11px] font-semibold text-white truncate">
+                  {item.title}
+                </span>
+                <span className="w-1.5 h-1.5 rounded-full bg-[#ff4d4d] shrink-0" />
+              </div>
+              <p className="text-[11px] text-neutral-400 line-clamp-2 leading-snug">
+                {item.summary}
+              </p>
+              <div className="flex items-center justify-between pt-1 border-t border-white/5">
+                <span className="font-mono text-[9px] text-neutral-500">{item.tag}</span>
+                <span className="font-mono text-[9px] text-[#ff4d4d]">{item.meta}</span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 /** Non-patterned hash in [0, 1) so random cube sizes never form repeating stripes */
@@ -143,7 +281,20 @@ interface DragSession {
   moved: boolean;
 }
 
-export function MicroGridHub() {
+export interface MicroGridHubProps {
+  view?: 'main' | 'workshop';
+  workshopCategory?: WorkshopCategoryId;
+  onNavigate?: (route: string) => void;
+}
+
+export function MicroGridHub({
+  view = 'main',
+  workshopCategory = 'art',
+  onNavigate,
+}: MicroGridHubProps) {
+  const nodes = view === 'workshop' ? WORKSHOP_NODES : MICRO_NODES;
+  const storageKey = getPositionsStorageKey(view);
+
   const containerRef = useRef<HTMLDivElement | null>(null);
   const autoCloseTimersRef = useRef<Map<string, number>>(new Map());
   const cubeRefs = useRef<Map<string, CachedCubeRef>>(new Map());
@@ -169,23 +320,24 @@ export function MicroGridHub() {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [customPositions, setCustomPositions] = useState<Record<string, { col: number; row: number }>>(
-    () => {
-      try {
-        const raw = localStorage.getItem(POSITIONS_STORAGE_KEY);
-        return raw ? JSON.parse(raw) : {};
-      } catch {
-        return {};
-      }
-    }
+    () => readStoredPositions(storageKey)
   );
 
   useEffect(() => {
+    setCustomPositions(readStoredPositions(storageKey));
+    setExpandedIds([]);
+    setSettingsOpen(false);
+    autoCloseTimersRef.current.forEach((t) => window.clearTimeout(t));
+    autoCloseTimersRef.current.clear();
+  }, [storageKey]);
+
+  useEffect(() => {
     try {
-      localStorage.setItem(POSITIONS_STORAGE_KEY, JSON.stringify(customPositions));
+      localStorage.setItem(storageKey, JSON.stringify(customPositions));
     } catch {
       // Ignore storage errors
     }
-  }, [customPositions]);
+  }, [customPositions, storageKey]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -600,22 +752,36 @@ export function MicroGridHub() {
   const { placedNodes, fluidCubes } = useMemo(() => {
     const { cols, rows, cellW, cellH } = gridMetrics;
 
-    const placed: PlacedNode[] = MICRO_NODES.map((node) => {
-      const isExpanded = expandedIds.includes(node.id);
+    const placed: PlacedNode[] = nodes.map((node) => {
+      const isStage = node.kind === 'stage';
+      const isExpanded = isStage || expandedIds.includes(node.id);
       const base = getShapeBaseSpan(node.shape);
-      const w = isExpanded ? Math.min(cols, node.expandCols) : Math.min(cols, base.w);
-      const h = isExpanded ? Math.min(rows, node.expandRows) : Math.min(rows, base.h);
+      const w = isStage
+        ? Math.max(4, Math.min(node.expandCols, cols - 4))
+        : isExpanded
+          ? Math.min(cols, node.expandCols)
+          : Math.min(cols, base.w);
+      const h = isStage
+        ? Math.max(4, Math.min(node.expandRows, rows - 2))
+        : isExpanded
+          ? Math.min(rows, node.expandRows)
+          : Math.min(rows, base.h);
 
       const saved = customPositions[node.id];
-      const anchorC = saved ? saved.col : Math.round(node.rx * (cols - base.w));
-      const anchorR = saved ? saved.row : Math.round(node.ry * (rows - base.h));
+      const anchorC = saved
+        ? saved.col
+        : Math.round(node.rx * (cols - (isStage ? w : base.w)));
+      const anchorR = saved
+        ? saved.row
+        : Math.round(node.ry * (rows - (isStage ? h : base.h)));
       const col = Math.max(0, Math.min(cols - w, anchorC));
       const row = Math.max(0, Math.min(rows - h, anchorR));
 
       return { node, col, row, w, h, isExpanded };
     });
 
-    if (expandedIds.length > 0) {
+    const hasStage = placed.some((p) => p.node.kind === 'stage');
+    if (expandedIds.length > 0 || hasStage) {
       for (let pass = 0; pass < 10; pass++) {
         for (let i = 0; i < placed.length; i++) {
           const a = placed[i];
@@ -799,7 +965,7 @@ export function MicroGridHub() {
     }));
 
     return { placedNodes: placed, fluidCubes: finalCubes };
-  }, [gridMetrics, expandedIds, customPositions, draggingId]);
+  }, [gridMetrics, expandedIds, customPositions, draggingId, nodes]);
 
   useEffect(() => {
     placedNodesRef.current = placedNodes;
@@ -1175,6 +1341,8 @@ export function MicroGridHub() {
                   triggerCubeRipple(left, top, width, height);
                   if (node.kind === 'settings') {
                     setSettingsOpen((v) => !v);
+                  } else if (node.kind === 'nav' && node.route && onNavigate) {
+                    onNavigate(node.route);
                   }
                 }}
                 className={`group absolute cursor-grab active:cursor-grabbing text-left ${
@@ -1192,6 +1360,10 @@ export function MicroGridHub() {
               </button>
             );
           }
+
+          const isStage = node.kind === 'stage';
+          const isOption = node.kind === 'option';
+          const isActiveOption = isOption && node.categoryId === workshopCategory;
 
           return (
             <div
@@ -1212,13 +1384,19 @@ export function MicroGridHub() {
               }
               onPointerDown={(e) => startDrag(e, node, col, row, w, h, isExpanded)}
               onMouseEnter={() => {
-                if (isExpanded) clearAutoClose(node.id);
+                if (isExpanded && !isStage) clearAutoClose(node.id);
               }}
               onMouseLeave={() => {
-                if (isExpanded) scheduleAutoClose(node, col, row);
+                if (isExpanded && !isStage) scheduleAutoClose(node, col, row);
               }}
               onClick={() => {
                 if (justDraggedRef.current) return;
+                if (isStage) return;
+                if (isOption && node.categoryId) {
+                  triggerCubeRipple(left, top, width, height);
+                  onNavigate?.(`#/workshop/${node.categoryId}`);
+                  return;
+                }
                 if (isExpanded) {
                   closeNode(node, col, row);
                 } else {
@@ -1239,23 +1417,35 @@ export function MicroGridHub() {
                     isDragging
                   )} ${
                     isExpanded
-                      ? 'bg-gradient-to-br from-[#2a1014] via-[#150c0f] to-[#0b090b] border-[#ff4d4d] p-3 sm:p-3.5 flex flex-col justify-between shadow-[0_0_25px_rgba(255,77,77,0.18)]'
-                      : 'bg-gradient-to-br from-[#251013] via-[#140d10] to-[#0e0b0d] group-hover:from-[#361318] group-hover:to-[#160c0f] border-[#7f1d1d] shimmer-pulse group-hover:border-[#ff4d4d] flex items-center justify-center'
+                      ? 'bg-gradient-to-br from-[#2a1014] via-[#150c0f] to-[#0b090b] border-[#ff4d4d] p-3 sm:p-4 flex flex-col justify-between shadow-[0_0_25px_rgba(255,77,77,0.18)]'
+                      : isActiveOption
+                        ? 'bg-gradient-to-br from-[#381318] via-[#1d0d11] to-[#110b0d] border-[#ff4d4d] shadow-[0_0_20px_rgba(255,77,77,0.22)] flex items-center justify-center'
+                        : 'bg-gradient-to-br from-[#251013] via-[#140d10] to-[#0e0b0d] group-hover:from-[#361318] group-hover:to-[#160c0f] border-[#7f1d1d] shimmer-pulse group-hover:border-[#ff4d4d] flex items-center justify-center'
                   }`}
                 >
-                  {!isExpanded ? (
+                  {isStage ? (
+                    <WorkshopStageContent categoryId={workshopCategory} onNavigate={onNavigate} />
+                  ) : !isExpanded ? (
                     <>
                       <div className="flex flex-col items-center justify-center gap-1 p-1 text-center">
                         <NodeIcon
                           name={node.iconName}
-                          className="w-4 h-4 text-neutral-200 group-hover:text-[#ff4d4d] transition-colors"
+                          className={`w-4 h-4 transition-colors ${
+                            isActiveOption
+                              ? 'text-[#ff4d4d]'
+                              : 'text-neutral-200 group-hover:text-[#ff4d4d]'
+                          }`}
                         />
-                        <span className="font-mono text-[9px] tracking-wider text-neutral-400">
-                          {node.shape === '2x2' ? node.label : node.shortCode}
+                        <span className="font-mono text-[9px] tracking-wider text-neutral-300">
+                          {node.shape === '2x2' || isOption ? node.label : node.shortCode}
                         </span>
                       </div>
 
-                      <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#ff4d4d]/85" />
+                      <span
+                        className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
+                          isActiveOption ? 'bg-[#ff4d4d] shadow-[0_0_8px_#ff4d4d]' : 'bg-[#ff4d4d]/85'
+                        }`}
+                      />
                     </>
                   ) : (
                     <>
@@ -1273,6 +1463,20 @@ export function MicroGridHub() {
                             </p>
                           </div>
                         </div>
+
+                        {node.route && onNavigate && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onNavigate(node.route!);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-mono font-semibold bg-[#ff4d4d] text-white hover:opacity-90 transition-opacity shrink-0"
+                          >
+                            <span>Open</span>
+                            <ArrowUpRight className="w-3 h-3" />
+                          </button>
+                        )}
                       </div>
 
                       <div className="my-1.5 min-h-0 flex-1 flex items-center">
@@ -1286,19 +1490,34 @@ export function MicroGridHub() {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                        {node.subLinks?.map((sub) => (
-                          <a
-                            key={sub.label}
-                            href={sub.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-mono bg-neutral-800 hover:bg-neutral-700 text-neutral-200 transition-colors"
-                          >
-                            <span>{sub.label}</span>
-                            <ArrowUpRight className="w-3 h-3 text-[#ff4d4d]" />
-                          </a>
-                        ))}
+                        {node.subLinks?.map((sub) =>
+                          sub.route && onNavigate ? (
+                            <button
+                              key={sub.label}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onNavigate(sub.route!);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-mono bg-neutral-800 hover:bg-neutral-700 text-neutral-200 transition-colors"
+                            >
+                              <span>{sub.label}</span>
+                              <ArrowUpRight className="w-3 h-3 text-[#ff4d4d]" />
+                            </button>
+                          ) : (
+                            <a
+                              key={sub.label}
+                              href={sub.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-mono bg-neutral-800 hover:bg-neutral-700 text-neutral-200 transition-colors"
+                            >
+                              <span>{sub.label}</span>
+                              <ArrowUpRight className="w-3 h-3 text-[#ff4d4d]" />
+                            </a>
+                          )
+                        )}
 
                         {node.url && !node.subLinks && (
                           <a
