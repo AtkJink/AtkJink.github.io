@@ -29,15 +29,7 @@ const STATUS_CYCLE = [
   'AFK / Gaming',
 ];
 
-type DragFxMode = 'halo' | 'ghost' | 'tilt' | 'beacon' | 'off';
-
-const DRAG_FX_OPTIONS: { id: DragFxMode; label: string }[] = [
-  { id: 'halo', label: 'Halo' },
-  { id: 'ghost', label: 'Ghost' },
-  { id: 'tilt', label: 'Tilt' },
-  { id: 'beacon', label: 'Beacon' },
-  { id: 'off', label: 'Off' },
-];
+type DragFxMode = 'halo' | 'ghost' | 'tilt';
 
 const RIPPLE_SPEED = 0.65;
 const GAP = 5;
@@ -175,7 +167,7 @@ export function MicroGridHub() {
   const [boxSize, setBoxSize] = useState({ width: 1200, height: 720 });
   const [expandedIds, setExpandedIds] = useState<string[]>([]);
   const [hoverToOpen, setHoverToOpen] = useState(true);
-  const [dragFx, setDragFx] = useState<DragFxMode>('halo');
+  const [dragFx] = useState<DragFxMode>('ghost');
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [statusIdx, setStatusIdx] = useState(0);
 
@@ -662,12 +654,16 @@ export function MicroGridHub() {
     }[] = [];
 
     for (const p of placed) {
+      const isBeingDragged = draggingId === p.node.id;
       const offsets = getShapeOccupiedOffsets(p.node.shape, p.isExpanded, p.w, p.h);
-      for (const [dx, dy] of offsets) {
-        occupiedCells.add(`${p.col + dx}-${p.row + dy}`);
+
+      if (!isBeingDragged) {
+        for (const [dx, dy] of offsets) {
+          occupiedCells.add(`${p.col + dx}-${p.row + dy}`);
+        }
       }
 
-      if (p.isExpanded) {
+      if (p.isExpanded && !isBeingDragged) {
         const left = p.col * (cellW + GAP);
         const top = p.row * (cellH + GAP);
         const width = p.w * cellW + (p.w - 1) * GAP;
@@ -698,7 +694,7 @@ export function MicroGridHub() {
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const key = `${c}-${r}`;
-        if (occupiedCells.has(key)) continue;
+        const isOccupied = occupiedCells.has(key);
 
         const rnd = hash01(c, r);
         const baseScale = Number((0.44 + rnd * 0.56).toFixed(2));
@@ -713,8 +709,8 @@ export function MicroGridHub() {
           y: homeY,
           rotDeg: 0,
           baseScale,
-          currentScale: baseScale,
-          opacity: baseScale < 0.6 ? 0.78 : 1,
+          currentScale: isOccupied ? 0.05 : baseScale,
+          opacity: isOccupied ? 0 : baseScale < 0.6 ? 0.78 : 1,
           swayDur: `${3.6 + Math.floor(rnd * 5) * 0.45}s`,
           swayDelay: `${-(rnd * 4.5).toFixed(2)}s`,
         });
@@ -754,7 +750,7 @@ export function MicroGridHub() {
     }));
 
     return { placedNodes: placed, fluidCubes: finalCubes };
-  }, [gridMetrics, expandedIds, customPositions]);
+  }, [gridMetrics, expandedIds, customPositions, draggingId]);
 
   useEffect(() => {
     placedNodesRef.current = placedNodes;
@@ -833,10 +829,7 @@ export function MicroGridHub() {
         return 'shadow-[0_18px_45px_rgba(255,77,77,0.38)] ring-2 ring-[#ff4d4d]/80';
       case 'tilt':
         return 'shadow-[0_16px_38px_rgba(0,0,0,0.65)] ring-1 ring-[#ff4d4d]/60';
-      case 'beacon':
-        return 'ring-2 ring-[#ff4d4d] shadow-[0_0_30px_rgba(255,77,77,0.55)] animate-pulse';
       case 'ghost':
-      case 'off':
       default:
         return '';
     }
@@ -849,13 +842,13 @@ export function MicroGridHub() {
     <div className="relative w-full h-screen overflow-hidden bg-[#050506] text-neutral-100 p-1.5 sm:p-2 select-none">
       <LavaBackground />
 
-      {/* Bottom Controls: Open Mode + DragFX Mode + Reset Layout */}
+      {/* Bottom Controls: Open Mode + Reset Layout */}
       {!gameMode && (
-        <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-50 flex flex-wrap items-center justify-center gap-1.5 p-1.5 px-2.5 rounded-2xl sm:rounded-full bg-[#0a090b]/90 backdrop-blur-xl border border-neutral-800/90 shadow-2xl">
+        <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-50 flex items-center gap-1 p-1 rounded-full bg-[#0a090b]/90 backdrop-blur-xl border border-neutral-800/90 shadow-2xl">
           <button
             type="button"
             onClick={() => setHoverToOpen((v) => !v)}
-            className={`px-2.5 py-1 rounded-full text-[11px] font-mono transition-all ${
+            className={`px-3 py-1 rounded-full text-[11px] font-mono transition-all ${
               hoverToOpen
                 ? 'bg-[#ff4d4d] text-white font-semibold shadow-sm'
                 : 'text-neutral-300 hover:text-white hover:bg-neutral-800/70'
@@ -864,38 +857,15 @@ export function MicroGridHub() {
             {hoverToOpen ? 'Open: Hover' : 'Open: Click'}
           </button>
 
-          <div className="w-px h-4 bg-neutral-800" />
-
-          <span className="px-1 text-[10px] font-mono uppercase tracking-wider text-neutral-500 hidden sm:inline">
-            DragFX
-          </span>
-          {DRAG_FX_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => setDragFx(opt.id)}
-              className={`px-2 py-1 rounded-full text-[11px] font-mono transition-all ${
-                dragFx === opt.id
-                  ? 'bg-neutral-100 text-neutral-950 font-semibold'
-                  : 'text-neutral-400 hover:text-white hover:bg-neutral-800/70'
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-
           {hasCustomPositions && (
-            <>
-              <div className="w-px h-4 bg-neutral-800" />
-              <button
-                type="button"
-                onClick={() => setCustomPositions({})}
-                className="px-2.5 py-1 rounded-full text-[11px] font-mono text-neutral-400 hover:text-white hover:bg-neutral-800/70 transition-colors"
-                title="Reset dragged pieces to default positions"
-              >
-                Reset
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => setCustomPositions({})}
+              className="px-2.5 py-1 rounded-full text-[11px] font-mono text-neutral-400 hover:text-white hover:bg-neutral-800/70 transition-colors"
+              title="Reset dragged pieces to default positions"
+            >
+              Reset
+            </button>
           )}
         </div>
       )}
@@ -1081,7 +1051,7 @@ export function MicroGridHub() {
                       <svg
                         viewBox={`0 0 ${bw} ${bh}`}
                         className={`w-full h-full overflow-visible ${
-                          isDragging && dragFx !== 'off'
+                          isDragging
                             ? 'drop-shadow-[0_12px_28px_rgba(255,77,77,0.45)]'
                             : ''
                         }`}
