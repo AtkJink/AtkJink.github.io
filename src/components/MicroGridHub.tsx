@@ -131,6 +131,7 @@ export function MicroGridHub() {
   const autoCloseTimersRef = useRef<Map<string, number>>(new Map());
   const cubeInnerRefs = useRef<Map<string, CachedCubeRef>>(new Map());
   const activeWaveKeysRef = useRef<Set<string>>(new Set());
+  const suppressedHoverIdsRef = useRef<Set<string>>(new Set());
   const cubeWavesRef = useRef<CubeWave[]>([]);
   const cubeWaveRafRef = useRef<number>(0);
 
@@ -249,8 +250,11 @@ export function MicroGridHub() {
   );
 
   const closeNode = useCallback(
-    (node: MicroNode, col: number, row: number) => {
+    (node: MicroNode, col: number, row: number, suppressRehover = false) => {
       clearAutoClose(node.id);
+      if (suppressRehover) {
+        suppressedHoverIdsRef.current.add(node.id);
+      }
       const { cols, rows, cellW, cellH } = gridMetrics;
       const base = getShapeBaseSpan(node.shape);
       const bw = Math.min(cols, base.w);
@@ -665,7 +669,12 @@ export function MicroGridHub() {
                         <path
                           d={d}
                           onMouseEnter={() => {
-                            if (hoverToOpen) openNode(node, col, row);
+                            if (hoverToOpen && !suppressedHoverIdsRef.current.has(node.id)) {
+                              openNode(node, col, row);
+                            }
+                          }}
+                          onMouseLeave={() => {
+                            suppressedHoverIdsRef.current.delete(node.id);
                           }}
                           onClick={() => {
                             if (!hoverToOpen) openNode(node, col, row);
@@ -802,18 +811,23 @@ export function MicroGridHub() {
                   onMouseEnter={() => {
                     if (isExpanded) {
                       clearAutoClose(node.id);
-                    } else if (hoverToOpen) {
+                    } else if (hoverToOpen && !suppressedHoverIdsRef.current.has(node.id)) {
                       openNode(node, col, row);
                     }
                   }}
                   onMouseLeave={() => {
+                    suppressedHoverIdsRef.current.delete(node.id);
                     if (isExpanded) scheduleAutoClose(node, col, row);
                   }}
                   onClick={() => {
-                    if (!isExpanded && !hoverToOpen) openNode(node, col, row);
+                    if (isExpanded) {
+                      closeNode(node, col, row, true);
+                    } else if (!hoverToOpen) {
+                      openNode(node, col, row);
+                    }
                   }}
                   className={`group absolute contain-layout transition-[left,top,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                    isExpanded ? 'z-30' : 'z-20 cursor-pointer'
+                    isExpanded ? 'z-30 cursor-pointer' : 'z-20 cursor-pointer'
                   }`}
                 >
                   <div className={`w-full h-full ${isExpanded ? '' : 'animate-cube-sway'}`}>
@@ -860,18 +874,6 @@ export function MicroGridHub() {
                                 </p>
                               </div>
                             </div>
-
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                closeNode(node, col, row);
-                              }}
-                              className="p-1 rounded-lg text-neutral-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
-                              aria-label={`Collapse ${node.label}`}
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
                           </div>
 
                           <div className="my-1.5 min-h-0 flex-1 flex items-center">
