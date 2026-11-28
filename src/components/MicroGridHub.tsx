@@ -13,7 +13,6 @@ import {
   RotateCcw,
   Sparkles,
   User,
-  X,
 } from 'lucide-react';
 import {
   getShapeBaseSpan,
@@ -33,6 +32,7 @@ const STATUS_CYCLE = [
 const RIPPLE_SPEED = 0.65;
 const GAP = 5;
 const AUTO_CLOSE_MS = 5000;
+const POSITIONS_STORAGE_KEY = 'atkjink_hub_positions';
 
 /** Isolated clock so 1-second ticks never re-render the grid */
 function LiveClockReadout() {
@@ -126,6 +126,17 @@ interface CachedCubeRef {
   cy: number;
 }
 
+interface DragSession {
+  nodeId: string;
+  startX: number;
+  startY: number;
+  origCol: number;
+  origRow: number;
+  baseW: number;
+  baseH: number;
+  moved: boolean;
+}
+
 export function MicroGridHub() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const autoCloseTimersRef = useRef<Map<string, number>>(new Map());
@@ -134,15 +145,38 @@ export function MicroGridHub() {
   const suppressedHoverIdsRef = useRef<Set<string>>(new Set());
   const cubeWavesRef = useRef<CubeWave[]>([]);
   const cubeWaveRafRef = useRef<number>(0);
+  const dragSessionRef = useRef<DragSession | null>(null);
+  const justDraggedRef = useRef<boolean>(false);
 
   const [boxSize, setBoxSize] = useState({ width: 1200, height: 720 });
   const [expandedIds, setExpandedIds] = useState<string[]>([]);
   const [hoverToOpen, setHoverToOpen] = useState(true);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
   const [statusIdx, setStatusIdx] = useState(0);
+
+  // User-dragged resting positions persisted in localStorage
+  const [customPositions, setCustomPositions] = useState<Record<string, { col: number; row: number }>>(
+    () => {
+      try {
+        const raw = localStorage.getItem(POSITIONS_STORAGE_KEY);
+        return raw ? JSON.parse(raw) : {};
+      } catch {
+        return {};
+      }
+    }
+  );
 
   // Lights Out game mode
   const [gameMode, setGameMode] = useState(false);
   const [litCells, setLitCells] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(POSITIONS_STORAGE_KEY, JSON.stringify(customPositions));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [customPositions]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -184,7 +218,7 @@ export function MicroGridHub() {
     return { cols, rows, cellW, cellH };
   }, [boxSize]);
 
-  // 60fps wave loop that only mutates cubes inside the wavefront (no CSS transition thrashing)
+  // 60fps wave loop that only mutates cubes inside the wavefront
   const startCubeWaveLoop = useCallback(() => {
     if (cubeWaveRafRef.current) return;
 
@@ -296,11 +330,128 @@ export function MicroGridHub() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [expandedIds.length, closeAll]);
 
+  // Global pointer listeners for smooth drag-and-drop grid snapping
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      const session = dragSessionRef.current;
+      if (!session) return;
+
+      const dxPx = e.clientX - session.startX;
+      const dyPx = e.clientY - session.startY;
+      if (!session.moved && Math.hypot(dxPx, dyPx) < 6) return;
+
+      if (!session.moved) {
+        session.moved = true;
+        setDraggingId(session.nodeId);
+      }
+
+      const { cols, rows, cellW, cellH } = gridMetrics;
+      const dCol = Math.round(dxPx / (cellW + GAP));
+      const dRow = Math.round(dyPx / (cellH + GAP));
+      const nextCol = Math.max(0, Math.min(cols - session.baseW, session.origCol + dCol));
+      const nextRow = Math.max(0, Math.min(rows - session.baseH, session.origRow + dRow));
+
+      setCustomPositions((prev) => {
+        const cur = prev[session.nodeId];
+        if (cur && cur.col === nextCol && cur.row === nextRow) return prev;
+        return { ...prev, [session.nodeId]: { col: nextCol, row: nextRow } };
+      });
+    };
+
+    const onPointerUp = () => {
+      const session = dragSessionRef.current;
+      if (!session) return;
+      if (session.moved) {
+        justDraggedRef.current = true;
+        window.setTimeout(() => {
+          justDraggedRef.current = false;
+        }, 60);
+      }
+      dragSessionRef.current = null;
+      setDraggingId(null);
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+    };
+  }, [gridMetrics]);
+
+  const startDrag = (e: React.PointerEvent, node: MicroNode, col: number, row: number) => {
+    if (e.button !== 0) return;
+    const base = getShapeBaseSpan(node.shape);
+    dragSessionRef.current = {
+      nodeId: node.id,
+      startX: e.clientX,
+      startY: e.clientY,
+      origCol: col,
+      origRow: row,
+      baseW: Math.min(gridMetrics.cols, base.w),
+      baseH: Math.min(gridMetrics.rows, base.h),
+      moved: false,
+    };
+  };
+
+  // Compute resting positions, then push non-overlapping boxes away from opened boxes
   const { placedNodes, fluidCubes } = useMemo(() => {
     const { cols, rows, cellW, cellH } = gridMetrics;
-    const baseOccupied = new Set<string>();
-    const placed: PlacedNode[] = [];
 
+    const placed: PlacedNode[] = MICRO_NODES.map((node) => {
+      const isExpanded = expandedIds.includes(node.id);
+      const base = getShapeBaseSpan(node.shape);
+      const w = isExpanded ? Math.min(cols, node.expandCols) : Math.min(cols, base.w);
+      const h = isExpanded ? Math.min(rows, node.expandRows) : Math.min(rows, base.h);
+
+      const saved = customPositions[node.id];
+      const anchorC = saved ? saved.col : Math.round(node.rx * (cols - base.w));
+      const anchorR = saved ? saved.row : Math.round(node.ry * (rows - base.h));
+      const col = Math.max(0, Math.min(cols - w, anchorC));
+      const row = Math.max(0, Math.min(rows - h, anchorR));
+
+      return { node, col, row, w, h, isExpanded };
+    });
+
+    // Push other boxes away when any box is open (returns cleanly when all close)
+    if (expandedIds.length > 0) {
+      for (let pass = 0; pass < 6; pass++) {
+        for (let i = 0; i < placed.length; i++) {
+          const a = placed[i];
+          for (let j = i + 1; j < placed.length; j++) {
+            const b = placed[j];
+            if (!a.isExpanded && !b.isExpanded) continue;
+
+            const overlapX = Math.min(a.col + a.w, b.col + b.w) - Math.max(a.col, b.col);
+            const overlapY = Math.min(a.row + a.h, b.row + b.h) - Math.max(a.row, b.row);
+
+            if (overlapX > 0 && overlapY > 0) {
+              const aCenterX = a.col + a.w / 2;
+              const aCenterY = a.row + a.h / 2;
+              const bCenterX = b.col + b.w / 2;
+              const bCenterY = b.row + b.h / 2;
+
+              // Prefer pushing the unexpanded box; if both expanded, push both equally
+              const pushA = !a.isExpanded ? 1 : b.isExpanded ? 0.5 : 0;
+              const pushB = !b.isExpanded ? 1 : a.isExpanded ? 0.5 : 0;
+
+              if (overlapX <= overlapY) {
+                const dir = bCenterX >= aCenterX ? 1 : -1;
+                a.col = Math.max(0, Math.min(cols - a.w, a.col - dir * Math.ceil(overlapX * pushA)));
+                b.col = Math.max(0, Math.min(cols - b.w, b.col + dir * Math.ceil(overlapX * pushB)));
+              } else {
+                const dir = bCenterY >= aCenterY ? 1 : -1;
+                a.row = Math.max(0, Math.min(rows - a.h, a.row - dir * Math.ceil(overlapY * pushA)));
+                b.row = Math.max(0, Math.min(rows - b.h, b.row + dir * Math.ceil(overlapY * pushB)));
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Reserve occupied cells from the final placed positions so filler cubes react to drags & pushes
+    const occupiedCells = new Set<string>();
     const expandedRects: {
       cx: number;
       cy: number;
@@ -308,27 +459,17 @@ export function MicroGridHub() {
       halfH: number;
     }[] = [];
 
-    for (const node of MICRO_NODES) {
-      const isExpanded = expandedIds.includes(node.id);
-      const base = getShapeBaseSpan(node.shape);
-      const w = isExpanded ? Math.min(cols, node.expandCols) : Math.min(cols, base.w);
-      const h = isExpanded ? Math.min(rows, node.expandRows) : Math.min(rows, base.h);
-
-      const anchorC = Math.round(node.rx * (cols - base.w));
-      const anchorR = Math.round(node.ry * (rows - base.h));
-      const col = Math.max(0, Math.min(cols - w, anchorC));
-      const row = Math.max(0, Math.min(rows - h, anchorR));
-
-      const baseOffsets = getShapeOccupiedOffsets(node.shape, false, base.w, base.h);
-      for (const [dx, dy] of baseOffsets) {
-        baseOccupied.add(`${col + dx}-${row + dy}`);
+    for (const p of placed) {
+      const offsets = getShapeOccupiedOffsets(p.node.shape, p.isExpanded, p.w, p.h);
+      for (const [dx, dy] of offsets) {
+        occupiedCells.add(`${p.col + dx}-${p.row + dy}`);
       }
 
-      if (isExpanded) {
-        const left = col * (cellW + GAP);
-        const top = row * (cellH + GAP);
-        const width = w * cellW + (w - 1) * GAP;
-        const height = h * cellH + (h - 1) * GAP;
+      if (p.isExpanded) {
+        const left = p.col * (cellW + GAP);
+        const top = p.row * (cellH + GAP);
+        const width = p.w * cellW + (p.w - 1) * GAP;
+        const height = p.h * cellH + (p.h - 1) * GAP;
         expandedRects.push({
           cx: left + width / 2,
           cy: top + height / 2,
@@ -336,8 +477,6 @@ export function MicroGridHub() {
           halfH: height / 2,
         });
       }
-
-      placed.push({ node, col, row, w, h, isExpanded });
     }
 
     const cubes: {
@@ -357,7 +496,7 @@ export function MicroGridHub() {
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const key = `${c}-${r}`;
-        if (baseOccupied.has(key)) continue;
+        if (occupiedCells.has(key)) continue;
 
         const rnd = hash01(c, r);
         const baseScale = Number((0.44 + rnd * 0.56).toFixed(2));
@@ -413,26 +552,24 @@ export function MicroGridHub() {
     }));
 
     return { placedNodes: placed, fluidCubes: finalCubes };
-  }, [gridMetrics, expandedIds]);
+  }, [gridMetrics, expandedIds, customPositions]);
 
   const openNode = (node: MicroNode, col: number, row: number) => {
+    if (draggingId || justDraggedRef.current) return;
     const { cols, rows, cellW, cellH } = gridMetrics;
     const ew = Math.min(cols, node.expandCols);
     const eh = Math.min(rows, node.expandRows);
-    const base = getShapeBaseSpan(node.shape);
-    const anchorC = Math.round(node.rx * (cols - base.w));
-    const anchorR = Math.round(node.ry * (rows - base.h));
-    const eCol = Math.max(0, Math.min(cols - ew, anchorC));
-    const eRow = Math.max(0, Math.min(rows - eh, anchorR));
+    const eCol = Math.max(0, Math.min(cols - ew, col));
+    const eRow = Math.max(0, Math.min(rows - eh, row));
     const rawW = ew * cellW + (ew - 1) * GAP;
     const rawH = eh * cellH + (eh - 1) * GAP;
     const padX = Math.min(16, cellW * 0.22);
     const padY = Math.min(16, cellH * 0.22);
-    const ex = (eCol || col) * (cellW + GAP) + padX;
-    const ey = (eRow || row) * (cellH + GAP) + padY;
+    const ex = eCol * (cellW + GAP) + padX;
+    const ey = eRow * (cellH + GAP) + padY;
     triggerCubeRipple(ex, ey, rawW - padX * 2, rawH - padY * 2);
     setExpandedIds((prev) => (prev.includes(node.id) ? prev : [...prev, node.id]));
-    scheduleAutoClose(node, col, row);
+    scheduleAutoClose(node, eCol, eRow);
   };
 
   const startLightsOut = () => {
@@ -484,12 +621,13 @@ export function MicroGridHub() {
   };
 
   const { cellW, cellH, cols, rows } = gridMetrics;
+  const hasCustomPositions = Object.keys(customPositions).length > 0;
 
   return (
-    <div className="relative w-full h-screen overflow-hidden bg-[#050506] text-neutral-100 p-1.5 sm:p-2">
+    <div className="relative w-full h-screen overflow-hidden bg-[#050506] text-neutral-100 p-1.5 sm:p-2 select-none">
       <LavaBackground />
 
-      {/* Bottom Toggle: Hover-to-Open vs Click-to-Open */}
+      {/* Bottom Toggle: Hover-to-Open vs Click-to-Open + Reset Layout */}
       {!gameMode && (
         <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-50 flex items-center gap-1 p-1 rounded-full bg-[#0a090b]/90 backdrop-blur-xl border border-neutral-800/90 shadow-2xl">
           <button
@@ -503,6 +641,17 @@ export function MicroGridHub() {
           >
             {hoverToOpen ? 'Open: Hover' : 'Open: Click'}
           </button>
+
+          {hasCustomPositions && (
+            <button
+              type="button"
+              onClick={() => setCustomPositions({})}
+              className="px-2.5 py-1 rounded-full text-[11px] font-mono text-neutral-400 hover:text-white hover:bg-neutral-800/70 transition-colors"
+              title="Reset dragged pieces to default positions"
+            >
+              Reset Layout
+            </button>
+          )}
         </div>
       )}
 
@@ -514,7 +663,6 @@ export function MicroGridHub() {
             onClick={closeAll}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#0b0b0d]/95 backdrop-blur-md border border-neutral-800 hover:border-[#ff4d4d] text-xs font-mono text-neutral-300 hover:text-white shadow-xl transition-colors"
           >
-            <X className="w-3.5 h-3.5 text-[#ff4d4d]" />
             <span>Close all ({expandedIds.length})</span>
           </button>
         </div>
@@ -573,7 +721,7 @@ export function MicroGridHub() {
           </div>
         ) : (
           <>
-            {/* Fluid Blank Cubes (lightweight flat/border layers, zero-rerender wave) */}
+            {/* Fluid Blank Cubes */}
             {fluidCubes.map((cube) => (
               <div
                 key={`f-${cube.key}`}
@@ -610,7 +758,7 @@ export function MicroGridHub() {
               </div>
             ))}
 
-            {/* Morphing Clickable Shapes (Pure CSS hover — zero React re-renders) */}
+            {/* Morphing & Draggable Clickable Shapes */}
             {placedNodes.map(({ node, col, row, w, h, isExpanded }, idx) => {
               const rawLeft = col * (cellW + GAP);
               const rawTop = row * (cellH + GAP);
@@ -625,6 +773,7 @@ export function MicroGridHub() {
               const height = rawHeight - padY * 2;
 
               const isLShape = !isExpanded && (node.shape === 'L-bl' || node.shape === 'L-br');
+              const isDragging = draggingId === node.id;
               const swayDur = `${4.0 + (idx % 4) * 0.5}s`;
               const swayDelay = `${-(idx * 0.45).toFixed(2)}s`;
 
@@ -653,7 +802,9 @@ export function MicroGridHub() {
                         '--sway-delay': swayDelay,
                       } as React.CSSProperties
                     }
-                    className="group absolute z-20 pointer-events-none transition-[left,top,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                    className={`group absolute pointer-events-none transition-[left,top,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      isDragging ? 'z-40' : 'z-20'
+                    }`}
                   >
                     <div className="w-full h-full relative animate-cube-sway">
                       <svg
@@ -668,6 +819,7 @@ export function MicroGridHub() {
                         </defs>
                         <path
                           d={d}
+                          onPointerDown={(e) => startDrag(e, node, col, row)}
                           onMouseEnter={() => {
                             if (hoverToOpen && !suppressedHoverIdsRef.current.has(node.id)) {
                               openNode(node, col, row);
@@ -677,9 +829,10 @@ export function MicroGridHub() {
                             suppressedHoverIdsRef.current.delete(node.id);
                           }}
                           onClick={() => {
+                            if (justDraggedRef.current) return;
                             if (!hoverToOpen) openNode(node, col, row);
                           }}
-                          className={`pointer-events-auto cursor-pointer stroke-[#991b1b] transition-colors duration-200 ${
+                          className={`pointer-events-auto cursor-grab active:cursor-grabbing stroke-[#991b1b] transition-colors duration-200 ${
                             hoverToOpen ? '' : 'group-hover:stroke-[#ff4d4d]'
                           }`}
                           fill={`url(#${gradId})`}
@@ -711,7 +864,7 @@ export function MicroGridHub() {
                         <span className="w-1.5 h-1.5 rounded-full bg-[#ff4d4d]" />
                       </div>
 
-                      {!hoverToOpen && (
+                      {!hoverToOpen && !isDragging && (
                         <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
                           {node.label}
                         </div>
@@ -760,14 +913,26 @@ export function MicroGridHub() {
                       href={node.url}
                       target="_blank"
                       rel="noopener noreferrer"
+                      draggable={false}
                       style={commonStyle}
-                      onClick={() => triggerCubeRipple(left, top, width, height)}
-                      className="group absolute z-20 cursor-pointer"
+                      onPointerDown={(e) => startDrag(e, node, col, row)}
+                      onClick={(e) => {
+                        if (justDraggedRef.current) {
+                          e.preventDefault();
+                          return;
+                        }
+                        triggerCubeRipple(left, top, width, height);
+                      }}
+                      className={`group absolute cursor-grab active:cursor-grabbing transition-[left,top] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                        isDragging ? 'z-40' : 'z-20'
+                      }`}
                     >
                       {innerCube}
-                      <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
-                        {hoverText}
-                      </div>
+                      {!isDragging && (
+                        <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
+                          {hoverText}
+                        </div>
+                      )}
                     </a>
                   );
                 }
@@ -777,7 +942,9 @@ export function MicroGridHub() {
                     key={node.id}
                     type="button"
                     style={commonStyle}
+                    onPointerDown={(e) => startDrag(e, node, col, row)}
                     onClick={() => {
+                      if (justDraggedRef.current) return;
                       triggerCubeRipple(left, top, width, height);
                       if (node.kind === 'status') {
                         setStatusIdx((prev) => (prev + 1) % STATUS_CYCLE.length);
@@ -785,12 +952,16 @@ export function MicroGridHub() {
                         startLightsOut();
                       }
                     }}
-                    className="group absolute z-20 cursor-pointer text-left"
+                    className={`group absolute cursor-grab active:cursor-grabbing text-left transition-[left,top] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      isDragging ? 'z-40' : 'z-20'
+                    }`}
                   >
                     {innerCube}
-                    <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
-                      {hoverText}
-                    </div>
+                    {!isDragging && (
+                      <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
+                        {hoverText}
+                      </div>
+                    )}
                   </button>
                 );
               }
@@ -808,6 +979,9 @@ export function MicroGridHub() {
                       '--sway-delay': swayDelay,
                     } as React.CSSProperties
                   }
+                  onPointerDown={(e) => {
+                    if (!isExpanded) startDrag(e, node, col, row);
+                  }}
                   onMouseEnter={() => {
                     if (isExpanded) {
                       clearAutoClose(node.id);
@@ -820,6 +994,7 @@ export function MicroGridHub() {
                     if (isExpanded) scheduleAutoClose(node, col, row);
                   }}
                   onClick={() => {
+                    if (justDraggedRef.current) return;
                     if (isExpanded) {
                       closeNode(node, col, row, true);
                     } else if (!hoverToOpen) {
@@ -827,7 +1002,11 @@ export function MicroGridHub() {
                     }
                   }}
                   className={`group absolute contain-layout transition-[left,top,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                    isExpanded ? 'z-30 cursor-pointer' : 'z-20 cursor-pointer'
+                    isExpanded
+                      ? 'z-30 cursor-pointer'
+                      : isDragging
+                        ? 'z-40 cursor-grabbing'
+                        : 'z-20 cursor-grab'
                   }`}
                 >
                   <div className={`w-full h-full ${isExpanded ? '' : 'animate-cube-sway'}`}>
@@ -945,7 +1124,7 @@ export function MicroGridHub() {
                     </div>
                   </div>
 
-                  {!isExpanded && !hoverToOpen && (
+                  {!isExpanded && !hoverToOpen && !isDragging && (
                     <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
                       {node.label}
                     </div>
