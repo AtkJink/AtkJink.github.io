@@ -12,6 +12,8 @@ import {
 import { LavaBackground } from './LavaBackground';
 import {
   DEFAULT_WIPE_SETTINGS,
+  RippleTransitionOverlay,
+  type RippleTransitionState,
   type WipeFlipAxis,
   type WipeSettings,
 } from './RippleTransitionOverlay';
@@ -21,7 +23,6 @@ const GAP = 5;
 interface WipeLabViewProps {
   wipeSettings: WipeSettings;
   onUpdateWipeSettings: (next: WipeSettings) => void;
-  onTriggerWipe: (origin: { x: number; y: number }, onMidpoint: () => void) => void;
   onNavigate: (route: string, origin?: { x: number; y: number }) => void;
 }
 
@@ -51,15 +52,68 @@ function createStarterPattern(kind: LabWindowId, cols: number, rows: number): Se
   return next;
 }
 
+function LabGridLayer({
+  cells,
+  cellW,
+  cellH,
+  placedSet,
+  windowId,
+  interactive,
+  onCellClick,
+}: {
+  cells: { key: string; left: number; top: number }[];
+  cellW: number;
+  cellH: number;
+  placedSet: Set<string>;
+  windowId: LabWindowId;
+  interactive: boolean;
+  onCellClick?: (key: string, e: React.MouseEvent<HTMLButtonElement>) => void;
+}) {
+  const isWindowA = windowId === 'A';
+  return (
+    <div className="relative w-full h-full">
+      {cells.map((cell) => {
+        const isPlaced = placedSet.has(cell.key);
+        return (
+          <button
+            key={cell.key}
+            type="button"
+            disabled={!interactive}
+            onClick={(e) => onCellClick?.(cell.key, e)}
+            style={{
+              left: cell.left,
+              top: cell.top,
+              width: cellW,
+              height: cellH,
+            }}
+            className={`absolute rounded-[4px] border transition-colors duration-150 ${
+              isPlaced
+                ? isWindowA
+                  ? 'bg-gradient-to-br from-[#3a1217] via-[#200c10] to-[#11090b] border-[#ff4d4d] shadow-[0_0_16px_rgba(255,77,77,0.28)]'
+                  : 'bg-gradient-to-br from-[#e5e5e5] via-[#a3a3a3] to-[#525252] border-white shadow-[0_0_16px_rgba(255,255,255,0.22)]'
+                : 'bg-[#0d090b]/85 border-[#261418]/80 hover:border-[#ff4d4d]/45'
+            }`}
+            aria-label={`Grid cell ${cell.key}`}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
 export function WipeLabView({
   wipeSettings,
   onUpdateWipeSettings,
-  onTriggerWipe,
   onNavigate,
 }: WipeLabViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const revealRef = useRef<HTMLDivElement | null>(null);
+
   const [boxSize, setBoxSize] = useState({ width: 1200, height: 720 });
   const [activeWindow, setActiveWindow] = useState<LabWindowId>('A');
+  const [prevWindow, setPrevWindow] = useState<LabWindowId | null>(null);
+  const [labTransition, setLabTransition] = useState<RippleTransitionState | null>(null);
+
   const [clickMode, setClickMode] = useState<ClickMode>('place');
   const [panelCollapsed, setPanelCollapsed] = useState(false);
 
@@ -89,9 +143,10 @@ export function WipeLabView({
   const setActiveCubes = activeWindow === 'A' ? setCubesA : setCubesB;
 
   const swapWindows = (origin: { x: number; y: number }) => {
-    onTriggerWipe(origin, () => {
-      setActiveWindow((prev) => (prev === 'A' ? 'B' : 'A'));
-    });
+    if (labTransition) return;
+    setPrevWindow(activeWindow);
+    setActiveWindow((prev) => (prev === 'A' ? 'B' : 'A'));
+    setLabTransition({ id: Date.now(), originX: origin.x, originY: origin.y });
   };
 
   const toggleCell = (key: string) => {
@@ -143,39 +198,50 @@ export function WipeLabView({
     <div className="relative w-full h-screen overflow-hidden bg-[#050506] text-neutral-100 p-1.5 sm:p-2 select-none">
       <LavaBackground />
 
-      {/* Interactive Grid */}
       <div ref={containerRef} className="relative w-full h-full">
-        {cells.map((cell) => {
-          const isPlaced = activeCubes.has(cell.key);
-          return (
-            <button
-              key={cell.key}
-              type="button"
-              onClick={(e) => {
-                if (clickMode === 'wipe') {
-                  swapWindows({ x: e.clientX, y: e.clientY });
-                } else {
-                  toggleCell(cell.key);
-                }
-              }}
-              style={{
-                left: cell.left,
-                top: cell.top,
-                width: gridMetrics.cellW,
-                height: gridMetrics.cellH,
-              }}
-              className={`absolute rounded-[4px] border transition-all duration-200 ${
-                isPlaced
-                  ? isWindowA
-                    ? 'bg-gradient-to-br from-[#3a1217] via-[#200c10] to-[#11090b] border-[#ff4d4d] shadow-[0_0_16px_rgba(255,77,77,0.28)] scale-100'
-                    : 'bg-gradient-to-br from-[#e5e5e5] via-[#a3a3a3] to-[#525252] border-white shadow-[0_0_16px_rgba(255,255,255,0.22)] scale-100'
-                  : 'bg-[#0d090b]/85 border-[#261418]/80 hover:border-[#ff4d4d]/45'
-              }`}
-              aria-label={`Grid cell ${cell.key}`}
+        {/* Previous window stays underneath outside the wave during transition */}
+        {labTransition && prevWindow && (
+          <div className="absolute inset-0 z-0 pointer-events-none">
+            <LabGridLayer
+              cells={cells}
+              cellW={gridMetrics.cellW}
+              cellH={gridMetrics.cellH}
+              placedSet={prevWindow === 'A' ? cubesA : cubesB}
+              windowId={prevWindow}
+              interactive={false}
             />
-          );
-        })}
+          </div>
+        )}
+
+        {/* Active window is revealed smoothly behind the traveling wave */}
+        <div ref={revealRef} className="absolute inset-0 z-10">
+          <LabGridLayer
+            cells={cells}
+            cellW={gridMetrics.cellW}
+            cellH={gridMetrics.cellH}
+            placedSet={activeCubes}
+            windowId={activeWindow}
+            interactive={!labTransition}
+            onCellClick={(key, e) => {
+              if (clickMode === 'wipe') {
+                swapWindows({ x: e.clientX, y: e.clientY });
+              } else {
+                toggleCell(key);
+              }
+            }}
+          />
+        </div>
       </div>
+
+      <RippleTransitionOverlay
+        transition={labTransition}
+        revealRef={revealRef}
+        settings={wipeSettings}
+        onComplete={() => {
+          setLabTransition(null);
+          setPrevWindow(null);
+        }}
+      />
 
       {/* Top-left Window Indicator & Back Button */}
       <div className="fixed top-3 left-3 z-40 flex items-center gap-2">
@@ -320,35 +386,17 @@ export function WipeLabView({
             <div className="space-y-2 font-mono text-[10px]">
               <label className="block">
                 <div className="flex justify-between text-neutral-300 mb-0.5">
-                  <span>Cover Duration</span>
-                  <span className="text-[#ff4d4d]">{wipeSettings.coverMs}ms</span>
+                  <span>Wave Duration</span>
+                  <span className="text-[#ff4d4d]">{wipeSettings.durationMs}ms</span>
                 </div>
                 <input
                   type="range"
-                  min={180}
-                  max={1200}
+                  min={250}
+                  max={1800}
                   step={20}
-                  value={wipeSettings.coverMs}
+                  value={wipeSettings.durationMs}
                   onChange={(e) =>
-                    onUpdateWipeSettings({ ...wipeSettings, coverMs: Number(e.target.value) })
-                  }
-                  className="w-full accent-[#ff4d4d]"
-                />
-              </label>
-
-              <label className="block">
-                <div className="flex justify-between text-neutral-300 mb-0.5">
-                  <span>Reveal Duration</span>
-                  <span className="text-[#ff4d4d]">{wipeSettings.revealMs}ms</span>
-                </div>
-                <input
-                  type="range"
-                  min={180}
-                  max={1200}
-                  step={20}
-                  value={wipeSettings.revealMs}
-                  onChange={(e) =>
-                    onUpdateWipeSettings({ ...wipeSettings, revealMs: Number(e.target.value) })
+                    onUpdateWipeSettings({ ...wipeSettings, durationMs: Number(e.target.value) })
                   }
                   className="w-full accent-[#ff4d4d]"
                 />
@@ -375,17 +423,20 @@ export function WipeLabView({
               <div className="grid grid-cols-2 gap-2">
                 <label className="block">
                   <div className="flex justify-between text-neutral-300 mb-0.5">
-                    <span>Ring Width</span>
-                    <span className="text-[#ff4d4d]">{wipeSettings.ringWidth}px</span>
+                    <span>Cube Ripple</span>
+                    <span className="text-[#ff4d4d]">{wipeSettings.rippleIntensity.toFixed(1)}x</span>
                   </div>
                   <input
                     type="range"
-                    min={1}
-                    max={8}
-                    step={0.5}
-                    value={wipeSettings.ringWidth}
+                    min={0.2}
+                    max={1.5}
+                    step={0.1}
+                    value={wipeSettings.rippleIntensity}
                     onChange={(e) =>
-                      onUpdateWipeSettings({ ...wipeSettings, ringWidth: Number(e.target.value) })
+                      onUpdateWipeSettings({
+                        ...wipeSettings,
+                        rippleIntensity: Number(e.target.value),
+                      })
                     }
                     className="w-full accent-[#ff4d4d]"
                   />
@@ -393,17 +444,17 @@ export function WipeLabView({
 
                 <label className="block">
                   <div className="flex justify-between text-neutral-300 mb-0.5">
-                    <span>Ring Glow</span>
-                    <span className="text-[#ff4d4d]">{wipeSettings.ringGlow}</span>
+                    <span>Flip Opacity</span>
+                    <span className="text-[#ff4d4d]">{Math.round(wipeSettings.cubeOpacity * 100)}%</span>
                   </div>
                   <input
                     type="range"
-                    min={0}
-                    max={40}
-                    step={2}
-                    value={wipeSettings.ringGlow}
+                    min={0.3}
+                    max={1}
+                    step={0.05}
+                    value={wipeSettings.cubeOpacity}
                     onChange={(e) =>
-                      onUpdateWipeSettings({ ...wipeSettings, ringGlow: Number(e.target.value) })
+                      onUpdateWipeSettings({ ...wipeSettings, cubeOpacity: Number(e.target.value) })
                     }
                     className="w-full accent-[#ff4d4d]"
                   />
@@ -411,27 +462,15 @@ export function WipeLabView({
               </div>
             </div>
 
-            {/* Trailing Ring + Reset */}
-            <div className="flex items-center justify-between pt-1 border-t border-white/10">
-              <label className="inline-flex items-center gap-2 font-mono text-[10px] text-neutral-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={wipeSettings.trailingRing}
-                  onChange={(e) =>
-                    onUpdateWipeSettings({ ...wipeSettings, trailingRing: e.target.checked })
-                  }
-                  className="accent-[#ff4d4d]"
-                />
-                <span>Trailing Ring</span>
-              </label>
-
+            {/* Reset */}
+            <div className="flex justify-end pt-1 border-t border-white/10">
               <button
                 type="button"
                 onClick={() => onUpdateWipeSettings(DEFAULT_WIPE_SETTINGS)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-neutral-900 hover:bg-neutral-800 text-neutral-300 font-mono text-[10px]"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-neutral-900 hover:bg-neutral-800 text-neutral-300 font-mono text-[10px]"
               >
                 <RotateCcw className="w-2.5 h-2.5" />
-                <span>Reset</span>
+                <span>Reset Defaults</span>
               </button>
             </div>
           </div>

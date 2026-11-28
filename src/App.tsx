@@ -34,9 +34,10 @@ function parseHashRoute(hash: string): ParsedRoute {
 
 export default function App() {
   const [route, setRoute] = useState<ParsedRoute>(() => parseHashRoute(window.location.hash));
+  const [prevRoute, setPrevRoute] = useState<ParsedRoute | null>(null);
   const [transition, setTransition] = useState<RippleTransitionState | null>(null);
   const [wipeSettings, setWipeSettings] = useState<WipeSettings>(() => loadWipeSettings());
-  const pendingMidpointRef = useRef<(() => void) | null>(null);
+  const revealRef = useRef<HTMLDivElement | null>(null);
   const ignoreNextHashChangeRef = useRef(false);
 
   const handleUpdateWipeSettings = useCallback((next: WipeSettings) => {
@@ -56,35 +57,23 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
-  const triggerWipe = useCallback(
-    (origin: { x: number; y: number }, onMidpoint: () => void) => {
-      if (transition) return;
-      pendingMidpointRef.current = onMidpoint;
-      setTransition({
-        id: Date.now(),
-        originX: origin.x,
-        originY: origin.y,
-      });
-    },
-    [transition]
-  );
-
   const handleNavigate = useCallback(
     (targetHash: string, origin?: { x: number; y: number }) => {
       const normalized = targetHash.startsWith('#') ? targetHash : `#${targetHash}`;
       const nextParsed = parseHashRoute(normalized);
 
       if (nextParsed.view !== route.view && !transition) {
-        triggerWipe(
-          origin ?? { x: window.innerWidth / 2, y: window.innerHeight / 2 },
-          () => {
-            if (window.location.hash !== normalized) {
-              ignoreNextHashChangeRef.current = true;
-              window.location.hash = normalized;
-            }
-            setRoute(nextParsed);
-          }
-        );
+        setPrevRoute(route);
+        setRoute(nextParsed);
+        if (window.location.hash !== normalized) {
+          ignoreNextHashChangeRef.current = true;
+          window.location.hash = normalized;
+        }
+        setTransition({
+          id: Date.now(),
+          originX: origin?.x ?? window.innerWidth / 2,
+          originY: origin?.y ?? window.innerHeight / 2,
+        });
         return;
       }
 
@@ -94,39 +83,50 @@ export default function App() {
         setRoute(nextParsed);
       }
     },
-    [route.view, transition, triggerWipe]
+    [route, transition]
   );
-
-  const handleMidpointSwap = useCallback(() => {
-    const fn = pendingMidpointRef.current;
-    pendingMidpointRef.current = null;
-    fn?.();
-  }, []);
 
   const handleTransitionComplete = useCallback(() => {
     setTransition(null);
+    setPrevRoute(null);
   }, []);
 
-  return (
-    <div className="min-h-screen bg-[#050506] text-neutral-100">
-      {route.view === 'wipe-lab' ? (
+  const renderView = (target: ParsedRoute, interactive: boolean) => {
+    const noop = () => {};
+    if (target.view === 'wipe-lab') {
+      return (
         <WipeLabView
           wipeSettings={wipeSettings}
-          onUpdateWipeSettings={handleUpdateWipeSettings}
-          onTriggerWipe={triggerWipe}
-          onNavigate={handleNavigate}
+          onUpdateWipeSettings={interactive ? handleUpdateWipeSettings : noop}
+          onNavigate={interactive ? handleNavigate : noop}
         />
-      ) : (
-        <MicroGridHub
-          view={route.view}
-          workshopCategory={route.workshopCategory}
-          onNavigate={handleNavigate}
-        />
+      );
+    }
+    return (
+      <MicroGridHub
+        view={target.view}
+        workshopCategory={target.workshopCategory}
+        onNavigate={interactive ? handleNavigate : noop}
+      />
+    );
+  };
+
+  return (
+    <div className="relative min-h-screen bg-[#050506] text-neutral-100 overflow-hidden">
+      {transition && prevRoute && (
+        <div className="fixed inset-0 z-0 pointer-events-none">
+          {renderView(prevRoute, false)}
+        </div>
       )}
+
+      <div ref={revealRef} className="relative z-10 min-h-screen">
+        {renderView(route, !transition)}
+      </div>
+
       <RippleTransitionOverlay
         transition={transition}
+        revealRef={revealRef}
         settings={wipeSettings}
-        onMidpointSwap={handleMidpointSwap}
         onComplete={handleTransitionComplete}
       />
     </div>
