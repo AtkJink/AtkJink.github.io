@@ -1132,7 +1132,7 @@ export function MicroGridHub() {
                     className={`group absolute pointer-events-none ${
                       isDragging
                         ? 'z-50'
-                        : 'z-20 transition-[left,top,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                        : 'z-20 transition-[left,top,width,height] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'
                     }`}
                   >
                     <div className="w-full h-full relative animate-cube-sway">
@@ -1359,8 +1359,10 @@ export function MicroGridHub() {
                   className={`group absolute contain-layout ${
                     isDragging
                       ? 'z-50 cursor-grabbing'
-                      : `transition-[left,top,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                          isExpanded ? 'z-30 cursor-grab' : 'z-20 cursor-grab'
+                      : `${
+                          isExpanded
+                            ? 'z-30 cursor-grab transition-[left,top,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                            : 'z-20 cursor-grab transition-[left,top,width,height] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'
                         }`
                   }`}
                 >
