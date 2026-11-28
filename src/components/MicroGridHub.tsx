@@ -153,6 +153,9 @@ export function MicroGridHub() {
   const cubeRefs = useRef<Map<string, CachedCubeRef>>(new Map());
   const nodeElRefs = useRef<Map<string, HTMLElement>>(new Map());
   const ghostElRef = useRef<HTMLDivElement | null>(null);
+  const ghostRectRef = useRef<HTMLDivElement | null>(null);
+  const ghostSvgRef = useRef<SVGSVGElement | null>(null);
+  const ghostPathRef = useRef<SVGPathElement | null>(null);
 
   const activeWaveKeysRef = useRef<Set<string>>(new Set());
   const absorbedDragKeysRef = useRef<Set<string>>(new Set());
@@ -410,7 +413,7 @@ export function MicroGridHub() {
         el.style.transform = `translate3d(${session.dx}px, ${session.dy}px, 0) rotate(${rot.toFixed(1)}deg) scale(${scale})`;
       }
 
-      // Ghost slot preview
+      // Ghost slot preview (supports both rectangle and L-shape dashed outlines)
       if (dragFx === 'ghost' && ghostElRef.current) {
         const { cellW, cellH } = gridMetrics;
         const drop = findDropCell(session);
@@ -422,6 +425,25 @@ export function MicroGridHub() {
         ghostElRef.current.style.transform = `translate3d(${gx}px, ${gy}px, 0)`;
         ghostElRef.current.style.width = `${gw}px`;
         ghostElRef.current.style.height = `${gh}px`;
+
+        const isL = !session.isExpanded && (session.node.shape === 'L-bl' || session.node.shape === 'L-br');
+        if (ghostRectRef.current && ghostSvgRef.current && ghostPathRef.current) {
+          if (isL) {
+            ghostRectRef.current.style.display = 'none';
+            ghostSvgRef.current.style.display = 'block';
+            ghostSvgRef.current.setAttribute('viewBox', `0 0 ${gw} ${gh}`);
+            const cutX = cellW + GAP * 0.5;
+            const cutY = cellH + GAP * 0.5;
+            const d =
+              session.node.shape === 'L-bl'
+                ? `M 1 1 H ${cellW} V ${cutY} H ${gw - 1} V ${gh - 1} H 1 Z`
+                : `M ${cutX} 1 H ${gw - 1} V ${gh - 1} H 1 V ${cutY} H ${cutX} Z`;
+            ghostPathRef.current.setAttribute('d', d);
+          } else {
+            ghostRectRef.current.style.display = 'block';
+            ghostSvgRef.current.style.display = 'none';
+          }
+        }
       }
 
       // Live filler-cube absorption underneath carried shape (direct DOM, 0 React re-renders)
@@ -908,13 +930,32 @@ export function MicroGridHub() {
 
       {/* GPU-Accelerated Morphing & Fluid Canvas */}
       <div ref={containerRef} className="relative w-full h-full">
-        {/* Ghost drop target preview */}
+        {/* Ghost drop target preview (rect or L-shape) */}
         <div
           ref={ghostElRef}
           aria-hidden="true"
           style={{ opacity: 0 }}
-          className="pointer-events-none absolute top-0 left-0 z-15 rounded-[4px] border-2 border-dashed border-[#ff4d4d]/75 bg-[#ff4d4d]/10 transition-opacity duration-100"
-        />
+          className="pointer-events-none absolute top-0 left-0 z-15 transition-opacity duration-100"
+        >
+          <div
+            ref={ghostRectRef}
+            className="w-full h-full rounded-[4px] border-2 border-dashed border-[#ff4d4d]/75 bg-[#ff4d4d]/10"
+          />
+          <svg
+            ref={ghostSvgRef}
+            style={{ display: 'none' }}
+            className="w-full h-full overflow-visible"
+          >
+            <path
+              ref={ghostPathRef}
+              fill="rgba(255, 77, 77, 0.1)"
+              stroke="rgba(255, 77, 77, 0.75)"
+              strokeWidth="2"
+              strokeDasharray="6 4"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </div>
 
         {gameMode ? (
           <div
