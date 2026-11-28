@@ -2,17 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Clock,
-  Code2,
   Compass,
-  FolderGit2,
   Gamepad2,
-  Grid2x2,
-  MessageSquare,
   Music,
   Play,
-  RotateCcw,
-  Sparkles,
+  Settings,
+  Tv,
   User,
+  Users,
+  Wrench,
+  X,
 } from 'lucide-react';
 import {
   getShapeBaseSpan,
@@ -22,14 +21,13 @@ import {
 } from '../data/microGridData';
 import { LavaBackground } from './LavaBackground';
 
-const STATUS_CYCLE = [
-  'Designing v2',
-  'Building cool stuff',
-  'Listening to music',
-  'AFK / Gaming',
-];
+type DragFxMode = 'ghost' | 'halo' | 'tilt';
 
-type DragFxMode = 'halo' | 'ghost' | 'tilt';
+const DRAG_FX_OPTIONS: { id: DragFxMode; label: string }[] = [
+  { id: 'ghost', label: 'Ghost' },
+  { id: 'halo', label: 'Halo' },
+  { id: 'tilt', label: 'Tilt' },
+];
 
 const RIPPLE_SPEED = 0.65;
 const GAP = 5;
@@ -62,25 +60,23 @@ function NodeIcon({ name, className }: { name: MicroNode['iconName']; className?
       return <User className={className} />;
     case 'clock':
       return <Clock className={className} />;
-    case 'sparkles':
-      return <Sparkles className={className} />;
-    case 'folder':
-      return <FolderGit2 className={className} />;
-    case 'code':
-      return <Code2 className={className} />;
+    case 'wrench':
+      return <Wrench className={className} />;
+    case 'users':
+      return <Users className={className} />;
     case 'play':
       return <Play className={className} />;
-    case 'discord':
-      return <MessageSquare className={className} />;
-    case 'music':
-      return <Music className={className} />;
     case 'gamepad':
       return <Gamepad2 className={className} />;
+    case 'tv':
+      return <Tv className={className} />;
+    case 'music':
+      return <Music className={className} />;
     case 'compass':
       return <Compass className={className} />;
-    case 'grid':
+    case 'settings':
     default:
-      return <Grid2x2 className={className} />;
+      return <Settings className={className} />;
   }
 }
 
@@ -159,7 +155,6 @@ export function MicroGridHub() {
 
   const activeWaveKeysRef = useRef<Set<string>>(new Set());
   const absorbedDragKeysRef = useRef<Set<string>>(new Set());
-  const suppressedHoverIdsRef = useRef<Set<string>>(new Set());
   const cubeWavesRef = useRef<CubeWave[]>([]);
   const cubeWaveRafRef = useRef<number>(0);
   const dragSessionRef = useRef<DragSession | null>(null);
@@ -169,10 +164,9 @@ export function MicroGridHub() {
 
   const [boxSize, setBoxSize] = useState({ width: 1200, height: 720 });
   const [expandedIds, setExpandedIds] = useState<string[]>([]);
-  const [hoverToOpen] = useState(false);
-  const [dragFx] = useState<DragFxMode>('ghost');
+  const [dragFx, setDragFx] = useState<DragFxMode>('ghost');
   const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [statusIdx, setStatusIdx] = useState(0);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [customPositions, setCustomPositions] = useState<Record<string, { col: number; row: number }>>(
     () => {
@@ -184,10 +178,6 @@ export function MicroGridHub() {
       }
     }
   );
-
-  // Lights Out game mode
-  const [gameMode, setGameMode] = useState(false);
-  const [litCells, setLitCells] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     try {
@@ -304,11 +294,8 @@ export function MicroGridHub() {
   );
 
   const closeNode = useCallback(
-    (node: MicroNode, col: number, row: number, suppressRehover = false) => {
+    (node: MicroNode, col: number, row: number) => {
       clearAutoClose(node.id);
-      if (suppressRehover) {
-        suppressedHoverIdsRef.current.add(node.id);
-      }
       const { cols, rows, cellW, cellH } = gridMetrics;
       const base = getShapeBaseSpan(node.shape);
       const bw = Math.min(cols, base.w);
@@ -342,15 +329,15 @@ export function MicroGridHub() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && expandedIds.length > 0) {
-        closeAll();
+      if (e.key === 'Escape') {
+        if (settingsOpen) setSettingsOpen(false);
+        if (expandedIds.length > 0) closeAll();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [expandedIds.length, closeAll]);
+  }, [expandedIds.length, closeAll, settingsOpen]);
 
-  // Helper to compute valid non-overlapping drop cell
   const findDropCell = useCallback(
     (session: DragSession) => {
       const { cols, rows, cellW, cellH } = gridMetrics;
@@ -413,7 +400,6 @@ export function MicroGridHub() {
         el.style.transform = `translate3d(${session.dx}px, ${session.dy}px, 0) rotate(${rot.toFixed(1)}deg) scale(${scale})`;
       }
 
-      // Ghost slot preview (supports both rectangle and L-shape dashed outlines)
       if (dragFx === 'ghost' && ghostElRef.current) {
         const { cellW, cellH } = gridMetrics;
         const drop = findDropCell(session);
@@ -446,7 +432,6 @@ export function MicroGridHub() {
         }
       }
 
-      // Live filler-cube absorption underneath carried shape (direct DOM, 0 React re-renders)
       const { cellW, cellH } = gridMetrics;
       const offs = getShapeOccupiedOffsets(
         session.node.shape,
@@ -530,7 +515,6 @@ export function MicroGridHub() {
         ghostElRef.current.style.opacity = '0';
       }
 
-      // Restore any drag-absorbed filler cubes
       absorbedDragKeysRef.current.forEach((key) => {
         const item = cubeRefs.current.get(key);
         if (item) {
@@ -544,7 +528,6 @@ export function MicroGridHub() {
         const { cellW, cellH } = gridMetrics;
         const drop = findDropCell(session);
 
-        // Drop straight from where you are holding it (residual transform -> 0) instead of jumping to origin
         const el = nodeElRefs.current.get(session.node.id);
         const residualX = (session.origCol - drop.col) * (cellW + GAP) + session.dx;
         const residualY = (session.origRow - drop.row) * (cellH + GAP) + session.dy;
@@ -613,7 +596,7 @@ export function MicroGridHub() {
     };
   };
 
-  // Compute resting positions, then cascade-push ALL overlapping boxes (including chains!)
+  // Compute resting positions, then cascade-push ALL overlapping boxes with guaranteed zero overlap
   const { placedNodes, fluidCubes } = useMemo(() => {
     const { cols, rows, cellW, cellH } = gridMetrics;
 
@@ -648,7 +631,6 @@ export function MicroGridHub() {
               const bCenterX = b.col + b.w / 2;
               const bCenterY = b.row + b.h / 2;
 
-              // Expanded boxes stay anchored while unopened boxes cascade-push away from each other
               const pushA = !a.isExpanded && !b.isExpanded ? 0.5 : !a.isExpanded ? 1 : b.isExpanded ? 0.5 : 0;
               const pushB = !a.isExpanded && !b.isExpanded ? 0.5 : !b.isExpanded ? 1 : a.isExpanded ? 0.5 : 0;
 
@@ -666,7 +648,6 @@ export function MicroGridHub() {
         }
       }
 
-      // Guaranteed zero-overlap pass (handles edge-trapped & multi-open boxes)
       const usedCells = new Set<string>();
       const fitsInGrid = (p: PlacedNode, c: number, r: number) => {
         if (c < 0 || r < 0 || c + p.w > cols || r + p.h > rows) return false;
@@ -705,7 +686,6 @@ export function MicroGridHub() {
         markUsed(p);
       };
 
-      // Lock expanded boxes first, then resolve unexpanded boxes around them
       for (const p of placed) {
         if (p.isExpanded) resolvePlacement(p);
       }
@@ -843,54 +823,6 @@ export function MicroGridHub() {
     scheduleAutoClose(node, eCol, eRow);
   };
 
-  const startLightsOut = () => {
-    const { cols, rows } = gridMetrics;
-    const initial = new Set<string>();
-    const toggleAt = (set: Set<string>, c: number, r: number) => {
-      const neighbors = [
-        [c, r],
-        [c - 1, r],
-        [c + 1, r],
-        [c, r - 1],
-        [c, r + 1],
-      ];
-      for (const [nc, nr] of neighbors) {
-        if (nc >= 0 && nc < cols && nr >= 0 && nr < rows) {
-          const k = `${nc}-${nr}`;
-          if (set.has(k)) set.delete(k);
-          else set.add(k);
-        }
-      }
-    };
-    for (let i = 0; i < 8; i++) {
-      toggleAt(initial, Math.floor(Math.random() * cols), Math.floor(Math.random() * rows));
-    }
-    setLitCells(initial);
-    setGameMode(true);
-  };
-
-  const handleGameClick = (c: number, r: number) => {
-    const { cols, rows } = gridMetrics;
-    setLitCells((prev) => {
-      const next = new Set(prev);
-      const neighbors = [
-        [c, r],
-        [c - 1, r],
-        [c + 1, r],
-        [c, r - 1],
-        [c, r + 1],
-      ];
-      for (const [nc, nr] of neighbors) {
-        if (nc >= 0 && nc < cols && nr >= 0 && nr < rows) {
-          const k = `${nc}-${nr}`;
-          if (next.has(k)) next.delete(k);
-          else next.add(k);
-        }
-      }
-      return next;
-    });
-  };
-
   const getDragLiftClasses = (isDragging: boolean) => {
     if (!isDragging) return '';
     switch (dragFx) {
@@ -904,29 +836,64 @@ export function MicroGridHub() {
     }
   };
 
-  const { cellW, cellH, cols, rows } = gridMetrics;
+  const { cellW, cellH } = gridMetrics;
   const hasCustomPositions = Object.keys(customPositions).length > 0;
 
   return (
     <div className="relative w-full h-screen overflow-hidden bg-[#050506] text-neutral-100 p-1.5 sm:p-2 select-none">
       <LavaBackground />
 
-      {/* Reset Layout Pill (shown only when pieces have been moved) */}
-      {!gameMode && hasCustomPositions && (
-        <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-50 flex items-center p-1 rounded-full bg-[#0a090b]/90 backdrop-blur-xl border border-neutral-800/90 shadow-2xl">
-          <button
-            type="button"
-            onClick={() => setCustomPositions({})}
-            className="px-3 py-1 rounded-full text-[11px] font-mono text-neutral-300 hover:text-white hover:bg-neutral-800/70 transition-colors"
-            title="Reset dragged pieces to default positions"
-          >
-            Reset Layout
-          </button>
+      {/* Settings Popover */}
+      {settingsOpen && (
+        <div className="fixed bottom-14 right-4 z-50 w-60 rounded-2xl bg-[#0b0a0d]/95 backdrop-blur-xl border border-[#ff4d4d]/40 p-4 shadow-2xl space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-xs font-semibold text-white">Hub Settings</span>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(false)}
+              className="p-1 rounded-lg text-neutral-400 hover:text-white hover:bg-white/10"
+              aria-label="Close settings"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div>
+            <p className="font-mono text-[10px] uppercase tracking-wider text-neutral-400 mb-1.5">
+              Carry Effect
+            </p>
+            <div className="flex items-center gap-1">
+              {DRAG_FX_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setDragFx(opt.id)}
+                  className={`flex-1 py-1 rounded-lg text-[11px] font-mono transition-colors ${
+                    dragFx === opt.id
+                      ? 'bg-[#ff4d4d] text-white font-semibold'
+                      : 'bg-neutral-900 text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {hasCustomPositions && (
+            <button
+              type="button"
+              onClick={() => setCustomPositions({})}
+              className="w-full py-1.5 rounded-lg text-[11px] font-mono bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 transition-colors"
+            >
+              Reset Piece Positions
+            </button>
+          )}
         </div>
       )}
 
       {/* Collapse All Pill */}
-      {!gameMode && expandedIds.length > 1 && (
+      {expandedIds.length > 1 && (
         <div className="fixed top-3 right-3 z-50">
           <button
             type="button"
@@ -934,29 +901,6 @@ export function MicroGridHub() {
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#0b0b0d]/95 backdrop-blur-md border border-neutral-800 hover:border-[#ff4d4d] text-xs font-mono text-neutral-300 hover:text-white shadow-xl transition-colors"
           >
             <span>Close all ({expandedIds.length})</span>
-          </button>
-        </div>
-      )}
-
-      {/* Game Mode Top Bar */}
-      {gameMode && (
-        <div className="fixed top-3 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-1.5 rounded-full bg-[#0b0b0d]/95 backdrop-blur-md border border-[#ff4d4d]/40 text-xs shadow-xl">
-          <span className="font-mono text-[#ff4d4d] font-semibold">
-            LIGHTS OUT ({litCells.size})
-          </span>
-          <button
-            type="button"
-            onClick={startLightsOut}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700 text-white"
-          >
-            <RotateCcw className="w-3 h-3" /> Reset
-          </button>
-          <button
-            type="button"
-            onClick={() => setGameMode(false)}
-            className="px-2 py-0.5 rounded bg-[#ff4d4d]/20 hover:bg-[#ff4d4d]/30 text-[#ff4d4d]"
-          >
-            Exit
           </button>
         </div>
       )}
@@ -990,495 +934,398 @@ export function MicroGridHub() {
           </svg>
         </div>
 
-        {gameMode ? (
+        {/* Fluid Blank Cubes */}
+        {fluidCubes.map((cube) => (
           <div
-            style={{
-              gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
-              gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
-            }}
-            className="relative z-10 w-full h-full grid gap-1"
-          >
-            {Array.from({ length: cols * rows }, (_, idx) => {
-              const c = idx % cols;
-              const r = Math.floor(idx / cols);
-              const isLit = litCells.has(`${c}-${r}`);
-              return (
-                <button
-                  key={`g-${idx}`}
-                  type="button"
-                  onClick={() => handleGameClick(c, r)}
-                  className={`border transition-all duration-150 ${
-                    isLit
-                      ? 'bg-[#ff4d4d]/25 border-[#ff4d4d] shadow-[0_0_15px_rgba(255,77,77,0.3)] scale-[0.96]'
-                      : 'bg-[#0b0b0d]/85 border-[#15151a] hover:border-neutral-700'
-                  }`}
-                />
-              );
-            })}
-          </div>
-        ) : (
-          <>
-            {/* Fluid Blank Cubes */}
-            {fluidCubes.map((cube) => (
-              <div
-                key={`f-${cube.key}`}
-                ref={(outer) => {
-                  const existing = cubeRefs.current.get(cube.key);
-                  if (outer && existing) {
-                    existing.outer = outer;
-                    existing.baseScale = cube.currentScale;
-                    existing.baseOpacity = cube.opacity;
-                  }
-                }}
-                style={{
-                  left: cube.homeX,
-                  top: cube.homeY,
-                  width: cellW,
-                  height: cellH,
-                  opacity: cube.opacity,
-                  transform: `translate3d(${cube.dx.toFixed(1)}px, ${cube.dy.toFixed(1)}px, 0) rotate(${cube.rotDeg.toFixed(1)}deg) scale(${cube.currentScale.toFixed(3)})`,
-                }}
-                className="absolute z-10 transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
-              >
-                <div
-                  ref={(inner) => {
-                    if (inner) {
-                      const prev = cubeRefs.current.get(cube.key);
-                      cubeRefs.current.set(cube.key, {
-                        outer: prev?.outer ?? (inner.parentElement as HTMLDivElement),
-                        inner,
-                        cx: cube.homeX + cellW / 2,
-                        cy: cube.homeY + cellH / 2,
-                        baseScale: cube.currentScale,
-                        baseOpacity: cube.opacity,
-                      });
-                    } else {
-                      cubeRefs.current.delete(cube.key);
-                    }
-                  }}
-                  style={
-                    {
-                      '--sway-dur': cube.swayDur,
-                      '--sway-delay': cube.swayDelay,
-                    } as React.CSSProperties
-                  }
-                  className="w-full h-full border rounded-[4px] animate-cube-sway bg-[#0d090b]/88 border-[#261418]/80"
-                />
-              </div>
-            ))}
-
-            {/* Morphing & Draggable Clickable Shapes */}
-            {placedNodes.map(({ node, col, row, w, h, isExpanded }, idx) => {
-              const rawLeft = col * (cellW + GAP);
-              const rawTop = row * (cellH + GAP);
-              const rawWidth = w * cellW + (w - 1) * GAP;
-              const rawHeight = h * cellH + (h - 1) * GAP;
-
-              const padX = isExpanded ? Math.min(16, cellW * 0.22) : 0;
-              const padY = isExpanded ? Math.min(16, cellH * 0.22) : 0;
-              const left = rawLeft + padX;
-              const top = rawTop + padY;
-              const width = rawWidth - padX * 2;
-              const height = rawHeight - padY * 2;
-
-              const isLShape = !isExpanded && (node.shape === 'L-bl' || node.shape === 'L-br');
-              const isDragging = draggingId === node.id;
-              const swayDur = `${4.0 + (idx % 4) * 0.5}s`;
-              const swayDelay = `${-(idx * 0.45).toFixed(2)}s`;
-
-              if (isLShape) {
-                const isBL = node.shape === 'L-bl';
-                const bw = rawWidth;
-                const bh = rawHeight;
-                const cutX = cellW + GAP * 0.5;
-                const cutY = cellH + GAP * 0.5;
-                const d = isBL
-                  ? `M 1 1 H ${cellW} V ${cutY} H ${bw - 1} V ${bh - 1} H 1 Z`
-                  : `M ${cutX} 1 H ${bw - 1} V ${bh - 1} H 1 V ${cutY} H ${cutX} Z`;
-
-                const gradId = `l-grad-${node.id}`;
-
-                return (
-                  <div
-                    key={node.id}
-                    ref={(el) => {
-                      if (el) nodeElRefs.current.set(node.id, el);
-                      else nodeElRefs.current.delete(node.id);
-                    }}
-                    style={
-                      {
-                        left,
-                        top,
-                        width,
-                        height,
-                        '--sway-dur': swayDur,
-                        '--sway-delay': swayDelay,
-                      } as React.CSSProperties
-                    }
-                    className={`group absolute pointer-events-none ${
-                      isDragging
-                        ? 'z-50'
-                        : 'z-20 transition-[left,top,width,height] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'
-                    }`}
-                  >
-                    <div className="w-full h-full relative animate-cube-sway">
-                      <svg
-                        viewBox={`0 0 ${bw} ${bh}`}
-                        className={`w-full h-full overflow-visible ${
-                          isDragging
-                            ? 'drop-shadow-[0_12px_28px_rgba(255,77,77,0.45)]'
-                            : ''
-                        }`}
-                      >
-                        <defs>
-                          <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
-                            <stop offset="0%" stopColor="#261013" />
-                            <stop offset="100%" stopColor="#100c0e" />
-                          </linearGradient>
-                        </defs>
-                        <path
-                          d={d}
-                          onPointerDown={(e) => startDrag(e, node, col, row, w, h, false)}
-                          onMouseEnter={() => {
-                            if (hoverToOpen && !suppressedHoverIdsRef.current.has(node.id)) {
-                              openNode(node, col, row);
-                            }
-                          }}
-                          onMouseLeave={() => {
-                            suppressedHoverIdsRef.current.delete(node.id);
-                          }}
-                          onClick={() => {
-                            if (justDraggedRef.current) return;
-                            if (!hoverToOpen) openNode(node, col, row);
-                          }}
-                          className={`pointer-events-auto cursor-grab active:cursor-grabbing stroke-[#991b1b] transition-colors duration-200 ${
-                            isDragging
-                              ? 'stroke-[#ff4d4d]'
-                              : hoverToOpen
-                                ? ''
-                                : 'group-hover:stroke-[#ff4d4d]'
-                          }`}
-                          fill={`url(#${gradId})`}
-                          strokeWidth="1.5"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
-
-                      <div
-                        style={{
-                          left: 0,
-                          top: cellH + GAP,
-                          width: bw,
-                          height: cellH,
-                        }}
-                        className="pointer-events-none absolute flex items-center justify-between px-3"
-                      >
-                        <div className="flex items-center gap-2">
-                          <NodeIcon
-                            name={node.iconName}
-                            className={`w-4 h-4 text-neutral-200 transition-colors ${
-                              hoverToOpen ? '' : 'group-hover:text-[#ff4d4d]'
-                            }`}
-                          />
-                          <span className="font-mono text-[10px] tracking-wider text-neutral-300">
-                            {node.shortCode}
-                          </span>
-                        </div>
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#ff4d4d]" />
-                      </div>
-
-                      {!hoverToOpen && !isDragging && (
-                        <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
-                          {node.label}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
+            key={`f-${cube.key}`}
+            ref={(outer) => {
+              const existing = cubeRefs.current.get(cube.key);
+              if (outer && existing) {
+                existing.outer = outer;
+                existing.baseScale = cube.currentScale;
+                existing.baseOpacity = cube.opacity;
               }
+            }}
+            style={{
+              left: cube.homeX,
+              top: cube.homeY,
+              width: cellW,
+              height: cellH,
+              opacity: cube.opacity,
+              transform: `translate3d(${cube.dx.toFixed(1)}px, ${cube.dy.toFixed(1)}px, 0) rotate(${cube.rotDeg.toFixed(1)}deg) scale(${cube.currentScale.toFixed(3)})`,
+            }}
+            className="absolute z-10 transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          >
+            <div
+              ref={(inner) => {
+                if (inner) {
+                  const prev = cubeRefs.current.get(cube.key);
+                  cubeRefs.current.set(cube.key, {
+                    outer: prev?.outer ?? (inner.parentElement as HTMLDivElement),
+                    inner,
+                    cx: cube.homeX + cellW / 2,
+                    cy: cube.homeY + cellH / 2,
+                    baseScale: cube.currentScale,
+                    baseOpacity: cube.opacity,
+                  });
+                } else {
+                  cubeRefs.current.delete(cube.key);
+                }
+              }}
+              style={
+                {
+                  '--sway-dur': cube.swayDur,
+                  '--sway-delay': cube.swayDelay,
+                } as React.CSSProperties
+              }
+              className="w-full h-full border rounded-[4px] animate-cube-sway bg-[#0d090b]/88 border-[#261418]/80"
+            />
+          </div>
+        ))}
 
-              const isDirectOneByOne = node.shape === '1x1';
+        {/* Morphing & Draggable Clickable Shapes */}
+        {placedNodes.map(({ node, col, row, w, h, isExpanded }, idx) => {
+          const rawLeft = col * (cellW + GAP);
+          const rawTop = row * (cellH + GAP);
+          const rawWidth = w * cellW + (w - 1) * GAP;
+          const rawHeight = h * cellH + (h - 1) * GAP;
 
-              if (isDirectOneByOne) {
-                const hoverText =
-                  node.kind === 'status' ? `${node.label}: ${STATUS_CYCLE[statusIdx]}` : node.label;
+          const padX = isExpanded ? Math.min(16, cellW * 0.22) : 0;
+          const padY = isExpanded ? Math.min(16, cellH * 0.22) : 0;
+          const left = rawLeft + padX;
+          const top = rawTop + padY;
+          const width = rawWidth - padX * 2;
+          const height = rawHeight - padY * 2;
 
-                const innerCube = (
-                  <div className="w-full h-full animate-cube-sway">
-                    <div
-                      className={`w-full h-full rounded-[4px] border overflow-hidden transition-colors duration-200 bg-gradient-to-br from-[#251013] via-[#140d10] to-[#0e0b0d] group-hover:from-[#361318] group-hover:to-[#160c0f] border-[#7f1d1d] shimmer-pulse group-hover:border-[#ff4d4d] flex items-center justify-center ${getDragLiftClasses(
-                        isDragging
-                      )}`}
-                    >
-                      <div className="flex flex-col items-center justify-center gap-1 p-1 text-center">
-                        <NodeIcon
-                          name={node.iconName}
-                          className="w-4 h-4 text-neutral-200 group-hover:text-[#ff4d4d] transition-colors"
-                        />
-                        <span className="font-mono text-[9px] tracking-wider text-neutral-400">
-                          {node.shortCode}
-                        </span>
-                      </div>
-                      <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#ff4d4d]/85" />
+          const isLShape = !isExpanded && (node.shape === 'L-bl' || node.shape === 'L-br');
+          const isDragging = draggingId === node.id;
+          const swayDur = `${4.0 + (idx % 4) * 0.5}s`;
+          const swayDelay = `${-(idx * 0.45).toFixed(2)}s`;
+
+          if (isLShape) {
+            const isBL = node.shape === 'L-bl';
+            const bw = rawWidth;
+            const bh = rawHeight;
+            const cutX = cellW + GAP * 0.5;
+            const cutY = cellH + GAP * 0.5;
+            const d = isBL
+              ? `M 1 1 H ${cellW} V ${cutY} H ${bw - 1} V ${bh - 1} H 1 Z`
+              : `M ${cutX} 1 H ${bw - 1} V ${bh - 1} H 1 V ${cutY} H ${cutX} Z`;
+
+            const gradId = `l-grad-${node.id}`;
+
+            return (
+              <div
+                key={node.id}
+                ref={(el) => {
+                  if (el) nodeElRefs.current.set(node.id, el);
+                  else nodeElRefs.current.delete(node.id);
+                }}
+                style={
+                  {
+                    left,
+                    top,
+                    width,
+                    height,
+                    '--sway-dur': swayDur,
+                    '--sway-delay': swayDelay,
+                  } as React.CSSProperties
+                }
+                className={`group absolute pointer-events-none ${
+                  isDragging
+                    ? 'z-50'
+                    : 'z-20 transition-[left,top,width,height] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                }`}
+              >
+                <div className="w-full h-full relative animate-cube-sway">
+                  <svg viewBox={`0 0 ${bw} ${bh}`} className="w-full h-full overflow-visible">
+                    <defs>
+                      <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stopColor="#261013" />
+                        <stop offset="100%" stopColor="#100c0e" />
+                      </linearGradient>
+                    </defs>
+                    <path
+                      d={d}
+                      onPointerDown={(e) => startDrag(e, node, col, row, w, h, false)}
+                      onClick={() => {
+                        if (justDraggedRef.current) return;
+                        openNode(node, col, row);
+                      }}
+                      className={`pointer-events-auto cursor-grab active:cursor-grabbing stroke-[#991b1b] transition-colors duration-200 ${
+                        isDragging ? 'stroke-[#ff4d4d]' : 'group-hover:stroke-[#ff4d4d]'
+                      }`}
+                      fill={`url(#${gradId})`}
+                      strokeWidth="1.5"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+
+                  <div
+                    style={{
+                      left: 0,
+                      top: cellH + GAP,
+                      width: bw,
+                      height: cellH,
+                    }}
+                    className="pointer-events-none absolute flex items-center justify-between px-3"
+                  >
+                    <div className="flex items-center gap-2">
+                      <NodeIcon
+                        name={node.iconName}
+                        className="w-4 h-4 text-neutral-200 group-hover:text-[#ff4d4d] transition-colors"
+                      />
+                      <span className="font-mono text-[10px] tracking-wider text-neutral-300">
+                        {node.shortCode}
+                      </span>
                     </div>
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#ff4d4d]" />
                   </div>
-                );
 
-                const commonStyle = {
+                  {!isDragging && (
+                    <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
+                      {node.label}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          }
+
+          if (node.shape === '1x1') {
+            const innerCube = (
+              <div className="w-full h-full animate-cube-sway">
+                <div
+                  className={`w-full h-full rounded-[4px] border overflow-hidden transition-colors duration-200 bg-gradient-to-br from-[#251013] via-[#140d10] to-[#0e0b0d] group-hover:from-[#361318] group-hover:to-[#160c0f] border-[#7f1d1d] shimmer-pulse group-hover:border-[#ff4d4d] flex items-center justify-center ${getDragLiftClasses(
+                    isDragging
+                  )}`}
+                >
+                  <div className="flex flex-col items-center justify-center gap-1 p-1 text-center">
+                    <NodeIcon
+                      name={node.iconName}
+                      className="w-4 h-4 text-neutral-200 group-hover:text-[#ff4d4d] transition-colors"
+                    />
+                    <span className="font-mono text-[9px] tracking-wider text-neutral-400">
+                      {node.shortCode}
+                    </span>
+                  </div>
+                  <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#ff4d4d]/85" />
+                </div>
+              </div>
+            );
+
+            const commonStyle = {
+              left,
+              top,
+              width,
+              height,
+              '--sway-dur': swayDur,
+              '--sway-delay': swayDelay,
+            } as React.CSSProperties;
+
+            if (node.kind === 'link' && node.url) {
+              return (
+                <a
+                  key={node.id}
+                  ref={(el) => {
+                    if (el) nodeElRefs.current.set(node.id, el);
+                    else nodeElRefs.current.delete(node.id);
+                  }}
+                  href={node.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  draggable={false}
+                  style={commonStyle}
+                  onPointerDown={(e) => startDrag(e, node, col, row, w, h, false)}
+                  onClick={(e) => {
+                    if (justDraggedRef.current) {
+                      e.preventDefault();
+                      return;
+                    }
+                    triggerCubeRipple(left, top, width, height);
+                  }}
+                  className={`group absolute cursor-grab active:cursor-grabbing ${
+                    isDragging
+                      ? 'z-50'
+                      : 'z-20 transition-[left,top] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                  }`}
+                >
+                  {innerCube}
+                  {!isDragging && (
+                    <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
+                      {node.label}
+                    </div>
+                  )}
+                </a>
+              );
+            }
+
+            return (
+              <button
+                key={node.id}
+                ref={(el) => {
+                  if (el) nodeElRefs.current.set(node.id, el);
+                  else nodeElRefs.current.delete(node.id);
+                }}
+                type="button"
+                style={commonStyle}
+                onPointerDown={(e) => startDrag(e, node, col, row, w, h, false)}
+                onClick={() => {
+                  if (justDraggedRef.current) return;
+                  triggerCubeRipple(left, top, width, height);
+                  if (node.kind === 'settings') {
+                    setSettingsOpen((v) => !v);
+                  }
+                }}
+                className={`group absolute cursor-grab active:cursor-grabbing text-left ${
+                  isDragging
+                    ? 'z-50'
+                    : 'z-20 transition-[left,top] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                }`}
+              >
+                {innerCube}
+                {!isDragging && (
+                  <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
+                    {node.label}
+                  </div>
+                )}
+              </button>
+            );
+          }
+
+          return (
+            <div
+              key={node.id}
+              ref={(el) => {
+                if (el) nodeElRefs.current.set(node.id, el);
+                else nodeElRefs.current.delete(node.id);
+              }}
+              style={
+                {
                   left,
                   top,
                   width,
                   height,
                   '--sway-dur': swayDur,
                   '--sway-delay': swayDelay,
-                } as React.CSSProperties;
-
-                if (node.kind === 'link' && node.url) {
-                  return (
-                    <a
-                      key={node.id}
-                      ref={(el) => {
-                        if (el) nodeElRefs.current.set(node.id, el);
-                        else nodeElRefs.current.delete(node.id);
-                      }}
-                      href={node.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      draggable={false}
-                      style={commonStyle}
-                      onPointerDown={(e) => startDrag(e, node, col, row, w, h, false)}
-                      onClick={(e) => {
-                        if (justDraggedRef.current) {
-                          e.preventDefault();
-                          return;
-                        }
-                        triggerCubeRipple(left, top, width, height);
-                      }}
-                      className={`group absolute cursor-grab active:cursor-grabbing ${
-                        isDragging
-                          ? 'z-50'
-                          : 'z-20 transition-[left,top] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
-                      }`}
-                    >
-                      {innerCube}
-                      {!isDragging && (
-                        <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
-                          {hoverText}
-                        </div>
-                      )}
-                    </a>
-                  );
-                }
-
-                return (
-                  <button
-                    key={node.id}
-                    ref={(el) => {
-                      if (el) nodeElRefs.current.set(node.id, el);
-                      else nodeElRefs.current.delete(node.id);
-                    }}
-                    type="button"
-                    style={commonStyle}
-                    onPointerDown={(e) => startDrag(e, node, col, row, w, h, false)}
-                    onClick={() => {
-                      if (justDraggedRef.current) return;
-                      triggerCubeRipple(left, top, width, height);
-                      if (node.kind === 'status') {
-                        setStatusIdx((prev) => (prev + 1) % STATUS_CYCLE.length);
-                      } else if (node.kind === 'game') {
-                        startLightsOut();
-                      }
-                    }}
-                    className={`group absolute cursor-grab active:cursor-grabbing text-left ${
-                      isDragging
-                        ? 'z-50'
-                        : 'z-20 transition-[left,top] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
-                    }`}
-                  >
-                    {innerCube}
-                    {!isDragging && (
-                      <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
-                        {hoverText}
-                      </div>
-                    )}
-                  </button>
-                );
+                } as React.CSSProperties
               }
-
-              return (
+              onPointerDown={(e) => startDrag(e, node, col, row, w, h, isExpanded)}
+              onMouseEnter={() => {
+                if (isExpanded) clearAutoClose(node.id);
+              }}
+              onMouseLeave={() => {
+                if (isExpanded) scheduleAutoClose(node, col, row);
+              }}
+              onClick={() => {
+                if (justDraggedRef.current) return;
+                if (isExpanded) {
+                  closeNode(node, col, row);
+                } else {
+                  openNode(node, col, row);
+                }
+              }}
+              className={`group absolute contain-layout ${
+                isDragging
+                  ? 'z-50 cursor-grabbing'
+                  : isExpanded
+                    ? 'z-30 cursor-grab transition-[left,top,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                    : 'z-20 cursor-grab transition-[left,top,width,height] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'
+              }`}
+            >
+              <div className={`w-full h-full ${isExpanded ? '' : 'animate-cube-sway'}`}>
                 <div
-                  key={node.id}
-                  ref={(el) => {
-                    if (el) nodeElRefs.current.set(node.id, el);
-                    else nodeElRefs.current.delete(node.id);
-                  }}
-                  style={
-                    {
-                      left,
-                      top,
-                      width,
-                      height,
-                      '--sway-dur': swayDur,
-                      '--sway-delay': swayDelay,
-                    } as React.CSSProperties
-                  }
-                  onPointerDown={(e) => startDrag(e, node, col, row, w, h, isExpanded)}
-                  onMouseEnter={() => {
-                    if (isExpanded) {
-                      clearAutoClose(node.id);
-                    } else if (hoverToOpen && !suppressedHoverIdsRef.current.has(node.id)) {
-                      openNode(node, col, row);
-                    }
-                  }}
-                  onMouseLeave={() => {
-                    suppressedHoverIdsRef.current.delete(node.id);
-                    if (isExpanded) scheduleAutoClose(node, col, row);
-                  }}
-                  onClick={() => {
-                    if (justDraggedRef.current) return;
-                    if (isExpanded) {
-                      closeNode(node, col, row, true);
-                    } else if (!hoverToOpen) {
-                      openNode(node, col, row);
-                    }
-                  }}
-                  className={`group absolute contain-layout ${
+                  className={`w-full h-full rounded-[4px] border overflow-hidden transition-colors duration-200 ${getDragLiftClasses(
                     isDragging
-                      ? 'z-50 cursor-grabbing'
-                      : `${
-                          isExpanded
-                            ? 'z-30 cursor-grab transition-[left,top,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]'
-                            : 'z-20 cursor-grab transition-[left,top,width,height] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'
-                        }`
+                  )} ${
+                    isExpanded
+                      ? 'bg-gradient-to-br from-[#2a1014] via-[#150c0f] to-[#0b090b] border-[#ff4d4d] p-3 sm:p-3.5 flex flex-col justify-between shadow-[0_0_25px_rgba(255,77,77,0.18)]'
+                      : 'bg-gradient-to-br from-[#251013] via-[#140d10] to-[#0e0b0d] group-hover:from-[#361318] group-hover:to-[#160c0f] border-[#7f1d1d] shimmer-pulse group-hover:border-[#ff4d4d] flex items-center justify-center'
                   }`}
                 >
-                  <div className={`w-full h-full ${isExpanded ? '' : 'animate-cube-sway'}`}>
-                    <div
-                      className={`w-full h-full rounded-[4px] border overflow-hidden transition-colors duration-200 ${getDragLiftClasses(
-                        isDragging
-                      )} ${
-                        isExpanded
-                          ? 'bg-gradient-to-br from-[#2a1014] via-[#150c0f] to-[#0b090b] border-[#ff4d4d] p-3 sm:p-3.5 flex flex-col justify-between shadow-[0_0_25px_rgba(255,77,77,0.18)]'
-                          : `bg-gradient-to-br from-[#251013] via-[#140d10] to-[#0e0b0d] border-[#7f1d1d] shimmer-pulse ${
-                              hoverToOpen
-                                ? ''
-                                : 'group-hover:from-[#361318] group-hover:to-[#160c0f] group-hover:border-[#ff4d4d]'
-                            } flex items-center justify-center`
-                      }`}
-                    >
-                      {!isExpanded ? (
-                        <>
-                          <div className="flex flex-col items-center justify-center gap-1 p-1 text-center">
-                            <NodeIcon
-                              name={node.iconName}
-                              className={`w-4 h-4 text-neutral-200 transition-colors ${
-                                hoverToOpen ? '' : 'group-hover:text-[#ff4d4d]'
-                              }`}
-                            />
-                            <span className="font-mono text-[9px] tracking-wider text-neutral-400">
-                              {node.shape === '2x2' ? node.label : node.shortCode}
-                            </span>
+                  {!isExpanded ? (
+                    <>
+                      <div className="flex flex-col items-center justify-center gap-1 p-1 text-center">
+                        <NodeIcon
+                          name={node.iconName}
+                          className="w-4 h-4 text-neutral-200 group-hover:text-[#ff4d4d] transition-colors"
+                        />
+                        <span className="font-mono text-[9px] tracking-wider text-neutral-400">
+                          {node.shape === '2x2' ? node.label : node.shortCode}
+                        </span>
+                      </div>
+
+                      <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#ff4d4d]/85" />
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex items-start justify-between gap-2 shrink-0">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="p-1.5 rounded-lg bg-[#ff4d4d]/15 text-[#ff4d4d] border border-[#ff4d4d]/30 shrink-0">
+                            <NodeIcon name={node.iconName} className="w-3.5 h-3.5" />
+                          </span>
+                          <div className="min-w-0">
+                            <h2 className="font-display text-sm font-bold text-white truncate leading-tight">
+                              {node.label}
+                            </h2>
+                            <p className="font-mono text-[10px] text-[#ff4d4d] truncate">
+                              {node.subtitle}
+                            </p>
                           </div>
+                        </div>
+                      </div>
 
-                          <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#ff4d4d]/85" />
-                        </>
-                      ) : (
-                        <>
-                          <div className="flex items-start justify-between gap-2 shrink-0">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className="p-1.5 rounded-lg bg-[#ff4d4d]/15 text-[#ff4d4d] border border-[#ff4d4d]/30 shrink-0">
-                                <NodeIcon name={node.iconName} className="w-3.5 h-3.5" />
-                              </span>
-                              <div className="min-w-0">
-                                <h2 className="font-display text-sm font-bold text-white truncate leading-tight">
-                                  {node.label}
-                                </h2>
-                                <p className="font-mono text-[10px] text-[#ff4d4d] truncate">
-                                  {node.kind === 'status' ? STATUS_CYCLE[statusIdx] : node.subtitle}
-                                </p>
-                              </div>
-                            </div>
-                          </div>
+                      <div className="my-1.5 min-h-0 flex-1 flex items-center">
+                        {node.kind === 'clock' ? (
+                          <LiveClockReadout />
+                        ) : (
+                          <p className="text-[11px] sm:text-xs text-neutral-300 leading-snug line-clamp-2">
+                            {node.description}
+                          </p>
+                        )}
+                      </div>
 
-                          <div className="my-1.5 min-h-0 flex-1 flex items-center">
-                            {node.kind === 'clock' ? (
-                              <LiveClockReadout />
-                            ) : (
-                              <p className="text-[11px] sm:text-xs text-neutral-300 leading-snug line-clamp-2">
-                                {node.description}
-                              </p>
-                            )}
-                          </div>
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        {node.subLinks?.map((sub) => (
+                          <a
+                            key={sub.label}
+                            href={sub.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-mono bg-neutral-800 hover:bg-neutral-700 text-neutral-200 transition-colors"
+                          >
+                            <span>{sub.label}</span>
+                            <ArrowUpRight className="w-3 h-3 text-[#ff4d4d]" />
+                          </a>
+                        ))}
 
-                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                            {node.kind === 'status' && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setStatusIdx((prev) => (prev + 1) % STATUS_CYCLE.length);
-                                }}
-                                className="px-2.5 py-1 rounded-md text-[10px] font-mono font-semibold bg-[#ff4d4d] text-white hover:opacity-90"
-                              >
-                                Cycle Status
-                              </button>
-                            )}
-
-                            {node.kind === 'game' && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  startLightsOut();
-                                }}
-                                className="px-2.5 py-1 rounded-md text-[10px] font-mono font-semibold bg-[#ff4d4d] text-white hover:opacity-90"
-                              >
-                                Start Puzzle
-                              </button>
-                            )}
-
-                            {node.subLinks?.map((sub) => (
-                              <a
-                                key={sub.label}
-                                href={sub.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={(e) => e.stopPropagation()}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-mono bg-neutral-800 hover:bg-neutral-700 text-neutral-200 transition-colors"
-                              >
-                                <span>{sub.label}</span>
-                                <ArrowUpRight className="w-3 h-3 text-[#ff4d4d]" />
-                              </a>
-                            ))}
-
-                            {node.url && !node.subLinks && (
-                              <a
-                                href={node.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={(e) => e.stopPropagation()}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-mono font-semibold bg-[#ff4d4d] text-white hover:opacity-90 transition-opacity"
-                              >
-                                <span>Open Link</span>
-                                <ArrowUpRight className="w-3 h-3" />
-                              </a>
-                            )}
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  {!isExpanded && !hoverToOpen && !isDragging && (
-                    <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
-                      {node.label}
-                    </div>
+                        {node.url && !node.subLinks && (
+                          <a
+                            href={node.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-mono font-semibold bg-[#ff4d4d] text-white hover:opacity-90 transition-opacity"
+                          >
+                            <span>Open Link</span>
+                            <ArrowUpRight className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
+                    </>
                   )}
                 </div>
-              );
-            })}
-          </>
-        )}
+              </div>
+
+              {!isExpanded && !isDragging && (
+                <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
+                  {node.label}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
