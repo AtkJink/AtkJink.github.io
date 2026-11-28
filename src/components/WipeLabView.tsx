@@ -17,8 +17,8 @@ import {
   LOCKED_WIPE_DURATION_MS,
   RippleTransitionOverlay,
   type RippleTransitionState,
-  type WipeFlipAxis,
   type WipeSettings,
+  type WipeStyle,
 } from './RippleTransitionOverlay';
 
 const GAP = 5;
@@ -437,27 +437,27 @@ export function WipeLabView({
               </div>
             </div>
 
-            {/* Flip Axis */}
+            {/* Transition Style */}
             <div>
               <p className="font-mono text-[10px] uppercase tracking-wider text-neutral-400 mb-1">
-                Flip Style
+                Transition Style
               </p>
-              <div className="grid grid-cols-3 gap-1">
+              <div className="grid grid-cols-5 gap-1">
                 {(
                   [
-                    { id: 'rotateY', label: 'Flip Y' },
-                    { id: 'rotateX', label: 'Flip X' },
-                    { id: 'scale', label: 'Scale' },
-                  ] as { id: WipeFlipAxis; label: string }[]
+                    { id: 'pulse', label: 'Pulse' },
+                    { id: 'shrink', label: 'Shrink' },
+                    { id: 'spin', label: 'Spin' },
+                    { id: 'iris', label: 'Iris' },
+                    { id: 'scatter', label: 'Scatter' },
+                  ] as { id: WipeStyle; label: string }[]
                 ).map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() =>
-                      onUpdateWipeSettings({ ...wipeSettings, flipAxis: opt.id })
-                    }
+                    onClick={() => onUpdateWipeSettings({ ...wipeSettings, style: opt.id })}
                     className={`py-1 rounded-lg font-mono text-[10px] transition-colors ${
-                      wipeSettings.flipAxis === opt.id
+                      wipeSettings.style === opt.id
                         ? 'bg-[#ff4d4d] text-white font-semibold'
                         : 'bg-neutral-900 text-neutral-400 hover:text-white'
                     }`}
@@ -470,6 +470,24 @@ export function WipeLabView({
 
             {/* Sliders */}
             <div className="space-y-2 font-mono text-[10px]">
+              <label className="block">
+                <div className="flex justify-between text-neutral-300 mb-0.5">
+                  <span>Ripple Count</span>
+                  <span className="text-[#ff4d4d]">{wipeSettings.rippleCount}</span>
+                </div>
+                <input
+                  type="range"
+                  min={1}
+                  max={5}
+                  step={1}
+                  value={wipeSettings.rippleCount}
+                  onChange={(e) =>
+                    onUpdateWipeSettings({ ...wipeSettings, rippleCount: Number(e.target.value) })
+                  }
+                  className="w-full accent-[#ff4d4d]"
+                />
+              </label>
+
               <label className="block">
                 <div className="flex justify-between text-neutral-300 mb-0.5">
                   <span>Wave Band Width</span>
