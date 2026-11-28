@@ -1,8 +1,47 @@
 import { useEffect, useMemo, useRef } from 'react';
 
 const GAP = 5;
-const COVER_DURATION_MS = 460;
-const REVEAL_DURATION_MS = 440;
+const WIPE_SETTINGS_STORAGE_KEY = 'atkjink_wipe_settings';
+
+export type WipeFlipAxis = 'rotateY' | 'rotateX' | 'scale';
+
+export interface WipeSettings {
+  coverMs: number;
+  revealMs: number;
+  bandPx: number;
+  flipAxis: WipeFlipAxis;
+  ringWidth: number;
+  ringGlow: number;
+  trailingRing: boolean;
+}
+
+export const DEFAULT_WIPE_SETTINGS: WipeSettings = {
+  coverMs: 460,
+  revealMs: 440,
+  bandPx: 110,
+  flipAxis: 'rotateY',
+  ringWidth: 3.5,
+  ringGlow: 22,
+  trailingRing: true,
+};
+
+export function loadWipeSettings(): WipeSettings {
+  try {
+    const raw = localStorage.getItem(WIPE_SETTINGS_STORAGE_KEY);
+    if (!raw) return DEFAULT_WIPE_SETTINGS;
+    return { ...DEFAULT_WIPE_SETTINGS, ...JSON.parse(raw) };
+  } catch {
+    return DEFAULT_WIPE_SETTINGS;
+  }
+}
+
+export function saveWipeSettings(settings: WipeSettings): void {
+  try {
+    localStorage.setItem(WIPE_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export interface RippleTransitionState {
   id: number;
@@ -12,6 +51,7 @@ export interface RippleTransitionState {
 
 interface RippleTransitionOverlayProps {
   transition: RippleTransitionState | null;
+  settings?: WipeSettings;
   onMidpointSwap: () => void;
   onComplete: () => void;
 }
@@ -23,8 +63,20 @@ interface TileMeta {
   dist: number;
 }
 
+function buildFlipTransform(axis: WipeFlipAxis, deg: number, scale: number): string {
+  if (axis === 'rotateX') {
+    return `perspective(650px) rotateX(${deg.toFixed(1)}deg) scale(${scale.toFixed(3)})`;
+  }
+  if (axis === 'scale') {
+    const s = Math.max(0.08, Math.abs(Math.cos((deg * Math.PI) / 180)) * scale);
+    return `scale(${s.toFixed(3)})`;
+  }
+  return `perspective(650px) rotateY(${deg.toFixed(1)}deg) scale(${scale.toFixed(3)})`;
+}
+
 export function RippleTransitionOverlay({
   transition,
+  settings = DEFAULT_WIPE_SETTINGS,
   onMidpointSwap,
   onComplete,
 }: RippleTransitionOverlayProps) {
@@ -32,11 +84,13 @@ export function RippleTransitionOverlay({
   const tileRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const onMidpointRef = useRef(onMidpointSwap);
   const onCompleteRef = useRef(onComplete);
+  const settingsRef = useRef(settings);
 
   useEffect(() => {
     onMidpointRef.current = onMidpointSwap;
     onCompleteRef.current = onComplete;
-  }, [onMidpointSwap, onComplete]);
+    settingsRef.current = settings;
+  }, [onMidpointSwap, onComplete, settings]);
 
   const layout = useMemo(() => {
     if (!transition) return null;
@@ -71,6 +125,7 @@ export function RippleTransitionOverlay({
   useEffect(() => {
     if (!transition || !layout) return;
 
+    const cfg = settingsRef.current;
     const canvas = canvasRef.current;
     if (canvas) {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -80,7 +135,9 @@ export function RippleTransitionOverlay({
       ctx?.scale(dpr, dpr);
     }
 
-    const band = 110;
+    const band = Math.max(24, cfg.bandPx);
+    const coverMs = Math.max(120, cfg.coverMs);
+    const revealMs = Math.max(120, cfg.revealMs);
     const startTime = performance.now();
     let swapped = false;
     let rafId = 0;
@@ -93,44 +150,42 @@ export function RippleTransitionOverlay({
         ctx.clearRect(0, 0, layout.width, layout.height);
       }
 
-      if (elapsed < COVER_DURATION_MS) {
-        const p = elapsed / COVER_DURATION_MS;
+      if (elapsed < coverMs) {
+        const p = elapsed / coverMs;
         const waveR = p * (layout.maxDist + band * 1.4);
 
-        // Flip squares closed behind the prominent ripple
         layout.tiles.forEach((tile) => {
           const el = tileRefs.current.get(tile.key);
           if (!el) return;
           const local = Math.max(0, Math.min(1, (waveR - (tile.dist - band)) / (band * 1.6)));
           if (local <= 0.01) {
             el.style.opacity = '0';
-            el.style.transform = 'perspective(650px) rotateY(0deg) scale(0.92)';
+            el.style.transform = buildFlipTransform(cfg.flipAxis, 0, 0.92);
           } else {
-            const deg = (local * 90).toFixed(1);
+            const deg = local * 90;
             const edgeGlow = Math.sin(local * Math.PI);
             el.style.opacity = '1';
-            el.style.transform = `perspective(650px) rotateY(${deg}deg) scale(${(0.96 + edgeGlow * 0.08).toFixed(3)})`;
+            el.style.transform = buildFlipTransform(cfg.flipAxis, deg, 0.96 + edgeGlow * 0.08);
             el.style.borderColor = `rgba(255, 77, 77, ${(0.35 + edgeGlow * 0.65).toFixed(2)})`;
           }
         });
 
-        // Prominent, non-diminishing coral ripple ring
         if (ctx) {
           ctx.save();
           ctx.beginPath();
           ctx.arc(transition.originX, transition.originY, Math.max(2, waveR), 0, Math.PI * 2);
           ctx.strokeStyle = '#ff4d4d';
-          ctx.lineWidth = 3.5;
+          ctx.lineWidth = cfg.ringWidth;
           ctx.shadowColor = '#ff4d4d';
-          ctx.shadowBlur = 22;
+          ctx.shadowBlur = cfg.ringGlow;
           ctx.stroke();
 
-          if (waveR > 28) {
+          if (cfg.trailingRing && waveR > 28) {
             ctx.beginPath();
             ctx.arc(transition.originX, transition.originY, waveR - 22, 0, Math.PI * 2);
             ctx.strokeStyle = 'rgba(255, 77, 77, 0.55)';
-            ctx.lineWidth = 1.8;
-            ctx.shadowBlur = 12;
+            ctx.lineWidth = Math.max(1, cfg.ringWidth * 0.5);
+            ctx.shadowBlur = cfg.ringGlow * 0.55;
             ctx.stroke();
           }
           ctx.restore();
@@ -145,11 +200,10 @@ export function RippleTransitionOverlay({
         onMidpointRef.current();
       }
 
-      const revealElapsed = elapsed - COVER_DURATION_MS;
-      const p2 = Math.min(1, revealElapsed / REVEAL_DURATION_MS);
+      const revealElapsed = elapsed - coverMs;
+      const p2 = Math.min(1, revealElapsed / revealMs);
       const revealR = p2 * (layout.maxDist + band * 1.4);
 
-      // Flip squares open radially to reveal the new sub-hub
       layout.tiles.forEach((tile) => {
         const el = tileRefs.current.get(tile.key);
         if (!el) return;
@@ -157,10 +211,10 @@ export function RippleTransitionOverlay({
         if (local >= 0.99) {
           el.style.opacity = '0';
         } else {
-          const deg = (90 + local * 90).toFixed(1);
+          const deg = 90 + local * 90;
           const edgeGlow = Math.sin(local * Math.PI);
           el.style.opacity = (1 - Math.pow(local, 2.2)).toFixed(3);
-          el.style.transform = `perspective(650px) rotateY(${deg}deg) scale(${(0.96 + edgeGlow * 0.08).toFixed(3)})`;
+          el.style.transform = buildFlipTransform(cfg.flipAxis, deg, 0.96 + edgeGlow * 0.08);
           el.style.borderColor = `rgba(255, 77, 77, ${(0.35 + edgeGlow * 0.65).toFixed(2)})`;
         }
       });
@@ -170,9 +224,9 @@ export function RippleTransitionOverlay({
         ctx.beginPath();
         ctx.arc(transition.originX, transition.originY, Math.max(2, revealR), 0, Math.PI * 2);
         ctx.strokeStyle = '#ff4d4d';
-        ctx.lineWidth = 3;
+        ctx.lineWidth = Math.max(1, cfg.ringWidth * 0.85);
         ctx.shadowColor = '#ff4d4d';
-        ctx.shadowBlur = 20;
+        ctx.shadowBlur = cfg.ringGlow * 0.9;
         ctx.stroke();
         ctx.restore();
       }
@@ -209,10 +263,7 @@ export function RippleTransitionOverlay({
           className="absolute rounded-[4px] border bg-gradient-to-br from-[#230e12] via-[#10090c] to-[#080709]"
         />
       ))}
-      <canvas
-        ref={canvasRef}
-        className="absolute inset-0 w-full h-full pointer-events-none"
-      />
+      <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none" />
     </div>
   );
 }

@@ -33,7 +33,8 @@ export interface MicroNode {
     | 'palette'
     | 'image'
     | 'cpu'
-    | 'arrow-left';
+    | 'arrow-left'
+    | 'sparkles';
   subLinks?: { label: string; url: string; tag: string; route?: string }[];
 }
 
@@ -191,6 +192,21 @@ export const MICRO_NODES: MicroNode[] = [
     rx: 0.84,
     ry: 0.62,
     iconName: 'compass',
+  },
+  {
+    id: 'wipe-lab',
+    kind: 'nav',
+    label: 'Wipe Lab',
+    shortCode: 'LAB',
+    subtitle: 'Transition Playground',
+    description: 'Test and tune the screen wipe ripple transition.',
+    route: '#/wipe-lab',
+    shape: '1x1',
+    expandCols: 3,
+    expandRows: 2,
+    rx: 0.78,
+    ry: 0.84,
+    iconName: 'sparkles',
   },
   {
     id: 'settings',
@@ -457,6 +473,21 @@ export const WORKSHOP_NODES: MicroNode[] = [
     iconName: 'cpu',
   },
   // Settings cube (bottom-right)
+  {
+    id: 'wipe-lab',
+    kind: 'nav',
+    label: 'Wipe Lab',
+    shortCode: 'LAB',
+    subtitle: 'Transition Playground',
+    description: 'Test and tune the screen wipe ripple transition.',
+    route: '#/wipe-lab',
+    shape: '1x1',
+    expandCols: 3,
+    expandRows: 2,
+    rx: 0.78,
+    ry: 0.84,
+    iconName: 'sparkles',
+  },
   {
     id: 'settings',
     kind: 'settings',

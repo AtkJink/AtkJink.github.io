@@ -12,6 +12,7 @@ import {
   Palette,
   Play,
   Settings,
+  Sparkles,
   Tv,
   User,
   Users,
@@ -102,6 +103,8 @@ function NodeIcon({ name, className }: { name: MicroNode['iconName']; className?
       return <Cpu className={className} />;
     case 'arrow-left':
       return <ArrowLeft className={className} />;
+    case 'sparkles':
+      return <Sparkles className={className} />;
     case 'settings':
     default:
       return <Settings className={className} />;

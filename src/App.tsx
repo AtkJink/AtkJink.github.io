@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MicroGridHub } from './components/MicroGridHub';
 import {
+  loadWipeSettings,
   RippleTransitionOverlay,
+  saveWipeSettings,
   type RippleTransitionState,
+  type WipeSettings,
 } from './components/RippleTransitionOverlay';
+import { WipeLabView } from './components/WipeLabView';
 import type { WorkshopCategoryId } from './data/microGridData';
 
 interface ParsedRoute {
-  view: 'main' | 'workshop';
+  view: 'main' | 'workshop' | 'wipe-lab';
   workshopCategory: WorkshopCategoryId;
 }
 
@@ -15,6 +19,9 @@ const VALID_WORKSHOP_CATEGORIES: WorkshopCategoryId[] = ['art', 'wallpapers', 'g
 
 function parseHashRoute(hash: string): ParsedRoute {
   const clean = hash.replace(/^#\/?/, '').toLowerCase();
+  if (clean.startsWith('wipe-lab')) {
+    return { view: 'wipe-lab', workshopCategory: 'art' };
+  }
   if (clean.startsWith('workshop')) {
     const parts = clean.split('/');
     const maybeCat = parts[1] as WorkshopCategoryId | undefined;
@@ -28,8 +35,14 @@ function parseHashRoute(hash: string): ParsedRoute {
 export default function App() {
   const [route, setRoute] = useState<ParsedRoute>(() => parseHashRoute(window.location.hash));
   const [transition, setTransition] = useState<RippleTransitionState | null>(null);
-  const pendingHashRef = useRef<string | null>(null);
+  const [wipeSettings, setWipeSettings] = useState<WipeSettings>(() => loadWipeSettings());
+  const pendingMidpointRef = useRef<(() => void) | null>(null);
   const ignoreNextHashChangeRef = useRef(false);
+
+  const handleUpdateWipeSettings = useCallback((next: WipeSettings) => {
+    setWipeSettings(next);
+    saveWipeSettings(next);
+  }, []);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -43,19 +56,35 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
+  const triggerWipe = useCallback(
+    (origin: { x: number; y: number }, onMidpoint: () => void) => {
+      if (transition) return;
+      pendingMidpointRef.current = onMidpoint;
+      setTransition({
+        id: Date.now(),
+        originX: origin.x,
+        originY: origin.y,
+      });
+    },
+    [transition]
+  );
+
   const handleNavigate = useCallback(
     (targetHash: string, origin?: { x: number; y: number }) => {
       const normalized = targetHash.startsWith('#') ? targetHash : `#${targetHash}`;
       const nextParsed = parseHashRoute(normalized);
 
-      // Cross-hub navigation triggers the prominent ripple-flip transition
       if (nextParsed.view !== route.view && !transition) {
-        pendingHashRef.current = normalized;
-        setTransition({
-          id: Date.now(),
-          originX: origin?.x ?? window.innerWidth / 2,
-          originY: origin?.y ?? window.innerHeight / 2,
-        });
+        triggerWipe(
+          origin ?? { x: window.innerWidth / 2, y: window.innerHeight / 2 },
+          () => {
+            if (window.location.hash !== normalized) {
+              ignoreNextHashChangeRef.current = true;
+              window.location.hash = normalized;
+            }
+            setRoute(nextParsed);
+          }
+        );
         return;
       }
 
@@ -65,18 +94,13 @@ export default function App() {
         setRoute(nextParsed);
       }
     },
-    [route.view, transition]
+    [route.view, transition, triggerWipe]
   );
 
   const handleMidpointSwap = useCallback(() => {
-    const target = pendingHashRef.current;
-    if (!target) return;
-    pendingHashRef.current = null;
-    if (window.location.hash !== target) {
-      ignoreNextHashChangeRef.current = true;
-      window.location.hash = target;
-    }
-    setRoute(parseHashRoute(target));
+    const fn = pendingMidpointRef.current;
+    pendingMidpointRef.current = null;
+    fn?.();
   }, []);
 
   const handleTransitionComplete = useCallback(() => {
@@ -85,13 +109,23 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#050506] text-neutral-100">
-      <MicroGridHub
-        view={route.view}
-        workshopCategory={route.workshopCategory}
-        onNavigate={handleNavigate}
-      />
+      {route.view === 'wipe-lab' ? (
+        <WipeLabView
+          wipeSettings={wipeSettings}
+          onUpdateWipeSettings={handleUpdateWipeSettings}
+          onTriggerWipe={triggerWipe}
+          onNavigate={handleNavigate}
+        />
+      ) : (
+        <MicroGridHub
+          view={route.view}
+          workshopCategory={route.workshopCategory}
+          onNavigate={handleNavigate}
+        />
+      )}
       <RippleTransitionOverlay
         transition={transition}
+        settings={wipeSettings}
         onMidpointSwap={handleMidpointSwap}
         onComplete={handleTransitionComplete}
       />
