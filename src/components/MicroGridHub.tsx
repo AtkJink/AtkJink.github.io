@@ -111,9 +111,11 @@ function NodeIcon({ name, className }: { name: MicroNode['iconName']; className?
 function WorkshopStageContent({
   categoryId,
   onNavigate,
+  onClose,
 }: {
   categoryId: WorkshopCategoryId;
-  onNavigate?: (route: string) => void;
+  onNavigate?: (route: string, origin?: { x: number; y: number }) => void;
+  onClose?: () => void;
 }) {
   const category = WORKSHOP_SHOWCASE_DATA[categoryId];
   const [selectedItemId, setSelectedItemId] = useState<string>(category.items[0]?.id ?? '');
@@ -142,22 +144,35 @@ function WorkshopStageContent({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <span className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white/[0.04] border border-white/10 font-mono text-[10px] text-neutral-400">
             <GripHorizontal className="w-3 h-3 text-[#ff4d4d]" />
-            Drag stage
+            Drag
           </span>
           {onNavigate && (
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                onNavigate('#/');
+                onNavigate('#/', { x: e.clientX, y: e.clientY });
               }}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-mono bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 hover:border-[#ff4d4d] text-neutral-200 transition-colors"
             >
               <ArrowLeft className="w-3 h-3 text-[#ff4d4d]" />
               <span>Hub</span>
+            </button>
+          )}
+          {onClose && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onClose();
+              }}
+              aria-label="Minimize showcase"
+              className="p-1 rounded-md bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 hover:border-[#ff4d4d] text-neutral-300 hover:text-white transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
@@ -284,7 +299,7 @@ interface DragSession {
 export interface MicroGridHubProps {
   view?: 'main' | 'workshop';
   workshopCategory?: WorkshopCategoryId;
-  onNavigate?: (route: string) => void;
+  onNavigate?: (route: string, origin?: { x: number; y: number }) => void;
 }
 
 export function MicroGridHub({
@@ -315,6 +330,9 @@ export function MicroGridHub({
 
   const [boxSize, setBoxSize] = useState({ width: 1200, height: 720 });
   const [expandedIds, setExpandedIds] = useState<string[]>([]);
+  const [workshopOpenId, setWorkshopOpenId] = useState<string | null>(() =>
+    view === 'workshop' ? `ws-${workshopCategory}` : null
+  );
   const [dragFx, setDragFx] = useState<DragFxMode>('ghost');
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -330,6 +348,14 @@ export function MicroGridHub({
     autoCloseTimersRef.current.forEach((t) => window.clearTimeout(t));
     autoCloseTimersRef.current.clear();
   }, [storageKey]);
+
+  useEffect(() => {
+    if (view === 'workshop') {
+      setWorkshopOpenId(`ws-${workshopCategory}`);
+    } else {
+      setWorkshopOpenId(null);
+    }
+  }, [view, workshopCategory]);
 
   useEffect(() => {
     try {
@@ -684,9 +710,13 @@ export function MicroGridHub({
         const residualX = (session.origCol - drop.col) * (cellW + GAP) + session.dx;
         const residualY = (session.origRow - drop.row) * (cellH + GAP) + session.dy;
 
+        const posKey =
+          session.node.kind === 'option' && session.isExpanded
+            ? `${session.node.id}:open`
+            : session.node.id;
         setCustomPositions((prev) => ({
           ...prev,
-          [session.node.id]: { col: drop.col, row: drop.row },
+          [posKey]: { col: drop.col, row: drop.row },
         }));
 
         if (el) {
@@ -753,35 +783,39 @@ export function MicroGridHub({
     const { cols, rows, cellW, cellH } = gridMetrics;
 
     const placed: PlacedNode[] = nodes.map((node) => {
-      const isStage = node.kind === 'stage';
-      const isExpanded = isStage || expandedIds.includes(node.id);
+      const isOptionExpanded = node.kind === 'option' && workshopOpenId === node.id;
+      const isExpanded = isOptionExpanded || expandedIds.includes(node.id);
       const base = getShapeBaseSpan(node.shape);
-      const w = isStage
+      const w = isOptionExpanded
         ? Math.max(4, Math.min(node.expandCols, cols - 4))
         : isExpanded
           ? Math.min(cols, node.expandCols)
           : Math.min(cols, base.w);
-      const h = isStage
+      const h = isOptionExpanded
         ? Math.max(4, Math.min(node.expandRows, rows - 2))
         : isExpanded
           ? Math.min(rows, node.expandRows)
           : Math.min(rows, base.h);
 
-      const saved = customPositions[node.id];
+      const posKey = isOptionExpanded ? `${node.id}:open` : node.id;
+      const saved = customPositions[posKey];
       const anchorC = saved
         ? saved.col
-        : Math.round(node.rx * (cols - (isStage ? w : base.w)));
+        : isOptionExpanded
+          ? Math.round((cols - w) / 2)
+          : Math.round(node.rx * (cols - base.w));
       const anchorR = saved
         ? saved.row
-        : Math.round(node.ry * (rows - (isStage ? h : base.h)));
+        : isOptionExpanded
+          ? Math.round((rows - h) / 2)
+          : Math.round(node.ry * (rows - base.h));
       const col = Math.max(0, Math.min(cols - w, anchorC));
       const row = Math.max(0, Math.min(rows - h, anchorR));
 
       return { node, col, row, w, h, isExpanded };
     });
 
-    const hasStage = placed.some((p) => p.node.kind === 'stage');
-    if (expandedIds.length > 0 || hasStage) {
+    if (expandedIds.length > 0 || workshopOpenId !== null) {
       for (let pass = 0; pass < 10; pass++) {
         for (let i = 0; i < placed.length; i++) {
           const a = placed[i];
@@ -965,7 +999,7 @@ export function MicroGridHub({
     }));
 
     return { placedNodes: placed, fluidCubes: finalCubes };
-  }, [gridMetrics, expandedIds, customPositions, draggingId, nodes]);
+  }, [gridMetrics, expandedIds, customPositions, draggingId, nodes, workshopOpenId]);
 
   useEffect(() => {
     placedNodesRef.current = placedNodes;
@@ -1336,13 +1370,13 @@ export function MicroGridHub({
                 type="button"
                 style={commonStyle}
                 onPointerDown={(e) => startDrag(e, node, col, row, w, h, false)}
-                onClick={() => {
+                onClick={(e) => {
                   if (justDraggedRef.current) return;
                   triggerCubeRipple(left, top, width, height);
                   if (node.kind === 'settings') {
                     setSettingsOpen((v) => !v);
                   } else if (node.kind === 'nav' && node.route && onNavigate) {
-                    onNavigate(node.route);
+                    onNavigate(node.route, { x: e.clientX, y: e.clientY });
                   }
                 }}
                 className={`group absolute cursor-grab active:cursor-grabbing text-left ${
@@ -1361,9 +1395,8 @@ export function MicroGridHub({
             );
           }
 
-          const isStage = node.kind === 'stage';
           const isOption = node.kind === 'option';
-          const isActiveOption = isOption && node.categoryId === workshopCategory;
+          const isOptionExpanded = isOption && isExpanded;
 
           return (
             <div
@@ -1384,17 +1417,18 @@ export function MicroGridHub({
               }
               onPointerDown={(e) => startDrag(e, node, col, row, w, h, isExpanded)}
               onMouseEnter={() => {
-                if (isExpanded && !isStage) clearAutoClose(node.id);
+                if (isExpanded && !isOptionExpanded) clearAutoClose(node.id);
               }}
               onMouseLeave={() => {
-                if (isExpanded && !isStage) scheduleAutoClose(node, col, row);
+                if (isExpanded && !isOptionExpanded) scheduleAutoClose(node, col, row);
               }}
-              onClick={() => {
+              onClick={(e) => {
                 if (justDraggedRef.current) return;
-                if (isStage) return;
+                if (isOptionExpanded) return;
                 if (isOption && node.categoryId) {
                   triggerCubeRipple(left, top, width, height);
-                  onNavigate?.(`#/workshop/${node.categoryId}`);
+                  setWorkshopOpenId(node.id);
+                  onNavigate?.(`#/workshop/${node.categoryId}`, { x: e.clientX, y: e.clientY });
                   return;
                 }
                 if (isExpanded) {
@@ -1418,34 +1452,28 @@ export function MicroGridHub({
                   )} ${
                     isExpanded
                       ? 'bg-gradient-to-br from-[#2a1014] via-[#150c0f] to-[#0b090b] border-[#ff4d4d] p-3 sm:p-4 flex flex-col justify-between shadow-[0_0_25px_rgba(255,77,77,0.18)]'
-                      : isActiveOption
-                        ? 'bg-gradient-to-br from-[#381318] via-[#1d0d11] to-[#110b0d] border-[#ff4d4d] shadow-[0_0_20px_rgba(255,77,77,0.22)] flex items-center justify-center'
-                        : 'bg-gradient-to-br from-[#251013] via-[#140d10] to-[#0e0b0d] group-hover:from-[#361318] group-hover:to-[#160c0f] border-[#7f1d1d] shimmer-pulse group-hover:border-[#ff4d4d] flex items-center justify-center'
+                      : 'bg-gradient-to-br from-[#251013] via-[#140d10] to-[#0e0b0d] group-hover:from-[#361318] group-hover:to-[#160c0f] border-[#7f1d1d] shimmer-pulse group-hover:border-[#ff4d4d] flex items-center justify-center'
                   }`}
                 >
-                  {isStage ? (
-                    <WorkshopStageContent categoryId={workshopCategory} onNavigate={onNavigate} />
+                  {isOptionExpanded && node.categoryId ? (
+                    <WorkshopStageContent
+                      categoryId={node.categoryId}
+                      onNavigate={onNavigate}
+                      onClose={() => setWorkshopOpenId(null)}
+                    />
                   ) : !isExpanded ? (
                     <>
                       <div className="flex flex-col items-center justify-center gap-1 p-1 text-center">
                         <NodeIcon
                           name={node.iconName}
-                          className={`w-4 h-4 transition-colors ${
-                            isActiveOption
-                              ? 'text-[#ff4d4d]'
-                              : 'text-neutral-200 group-hover:text-[#ff4d4d]'
-                          }`}
+                          className="w-4 h-4 text-neutral-200 group-hover:text-[#ff4d4d] transition-colors"
                         />
                         <span className="font-mono text-[9px] tracking-wider text-neutral-300">
                           {node.shape === '2x2' || isOption ? node.label : node.shortCode}
                         </span>
                       </div>
 
-                      <span
-                        className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
-                          isActiveOption ? 'bg-[#ff4d4d] shadow-[0_0_8px_#ff4d4d]' : 'bg-[#ff4d4d]/85'
-                        }`}
-                      />
+                      <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#ff4d4d]/85" />
                     </>
                   ) : (
                     <>
@@ -1469,7 +1497,7 @@ export function MicroGridHub({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              onNavigate(node.route!);
+                              onNavigate(node.route!, { x: e.clientX, y: e.clientY });
                             }}
                             className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-mono font-semibold bg-[#ff4d4d] text-white hover:opacity-90 transition-opacity shrink-0"
                           >
@@ -1497,7 +1525,7 @@ export function MicroGridHub({
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                onNavigate(sub.route!);
+                                onNavigate(sub.route!, { x: e.clientX, y: e.clientY });
                               }}
                               className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-mono bg-neutral-800 hover:bg-neutral-700 text-neutral-200 transition-colors"
                             >

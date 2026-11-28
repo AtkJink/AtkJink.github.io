@@ -394,7 +394,7 @@ export const WORKSHOP_NODES: MicroNode[] = [
     ry: 0.06,
     iconName: 'arrow-left',
   },
-  // Left side options (matching sketch)
+  // Left side options (morph into main screen when opened)
   {
     id: 'ws-art',
     kind: 'option',
@@ -404,10 +404,10 @@ export const WORKSHOP_NODES: MicroNode[] = [
     subtitle: 'Illustrations',
     description: 'Switch showcase to Art.',
     shape: '2x2',
-    expandCols: 2,
-    expandRows: 2,
+    expandCols: 10,
+    expandRows: 7,
     rx: 0.07,
-    ry: 0.22,
+    ry: 0.24,
     iconName: 'palette',
   },
   {
@@ -419,28 +419,13 @@ export const WORKSHOP_NODES: MicroNode[] = [
     subtitle: 'Desktop & Loops',
     description: 'Switch showcase to Wallpapers.',
     shape: '2x2',
-    expandCols: 2,
-    expandRows: 2,
-    rx: 0.07,
-    ry: 0.66,
-    iconName: 'image',
-  },
-  // Center movable Showcase Stage (matching sketch)
-  {
-    id: 'ws-stage',
-    kind: 'stage',
-    label: 'Workshop Showcase',
-    shortCode: 'SHW',
-    subtitle: 'Interactive Stage',
-    description: 'Movable showcase window for Workshop categories.',
-    shape: '2x2',
     expandCols: 10,
     expandRows: 7,
-    rx: 0.5,
-    ry: 0.5,
-    iconName: 'wrench',
+    rx: 0.07,
+    ry: 0.68,
+    iconName: 'image',
   },
-  // Right side options (matching sketch: wider top-right, square bottom-right)
+  // Right side options (morph into main screen when opened)
   {
     id: 'ws-games',
     kind: 'option',
@@ -450,10 +435,10 @@ export const WORKSHOP_NODES: MicroNode[] = [
     subtitle: 'Builds & Prototypes',
     description: 'Switch showcase to Games.',
     shape: '2x1',
-    expandCols: 2,
-    expandRows: 1,
+    expandCols: 10,
+    expandRows: 7,
     rx: 0.9,
-    ry: 0.24,
+    ry: 0.26,
     iconName: 'gamepad',
   },
   {
@@ -465,10 +450,10 @@ export const WORKSHOP_NODES: MicroNode[] = [
     subtitle: 'Skins & Tweaks',
     description: 'Switch showcase to Mods.',
     shape: '2x2',
-    expandCols: 2,
-    expandRows: 2,
+    expandCols: 10,
+    expandRows: 7,
     rx: 0.9,
-    ry: 0.66,
+    ry: 0.68,
     iconName: 'cpu',
   },
   // Settings cube (bottom-right)
