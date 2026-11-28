@@ -29,6 +29,16 @@ const STATUS_CYCLE = [
   'AFK / Gaming',
 ];
 
+type DragFxMode = 'halo' | 'ghost' | 'tilt' | 'beacon' | 'off';
+
+const DRAG_FX_OPTIONS: { id: DragFxMode; label: string }[] = [
+  { id: 'halo', label: 'Halo' },
+  { id: 'ghost', label: 'Ghost' },
+  { id: 'tilt', label: 'Tilt' },
+  { id: 'beacon', label: 'Beacon' },
+  { id: 'off', label: 'Off' },
+];
+
 const RIPPLE_SPEED = 0.65;
 const GAP = 5;
 const AUTO_CLOSE_MS = 5000;
@@ -121,15 +131,19 @@ interface CubeWave {
 }
 
 interface CachedCubeRef {
-  el: HTMLDivElement;
+  outer: HTMLDivElement;
+  inner: HTMLDivElement;
   cx: number;
   cy: number;
+  baseScale: number;
+  baseOpacity: number;
 }
 
 interface DragSession {
   node: MicroNode;
   startX: number;
   startY: number;
+  lastX: number;
   origCol: number;
   origRow: number;
   spanW: number;
@@ -137,28 +151,34 @@ interface DragSession {
   isExpanded: boolean;
   dx: number;
   dy: number;
+  tiltDeg: number;
   moved: boolean;
 }
 
 export function MicroGridHub() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const autoCloseTimersRef = useRef<Map<string, number>>(new Map());
-  const cubeInnerRefs = useRef<Map<string, CachedCubeRef>>(new Map());
+  const cubeRefs = useRef<Map<string, CachedCubeRef>>(new Map());
+  const nodeElRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const ghostElRef = useRef<HTMLDivElement | null>(null);
+
   const activeWaveKeysRef = useRef<Set<string>>(new Set());
+  const absorbedDragKeysRef = useRef<Set<string>>(new Set());
   const suppressedHoverIdsRef = useRef<Set<string>>(new Set());
   const cubeWavesRef = useRef<CubeWave[]>([]);
   const cubeWaveRafRef = useRef<number>(0);
   const dragSessionRef = useRef<DragSession | null>(null);
+  const dragRafRef = useRef<number>(0);
   const justDraggedRef = useRef<boolean>(false);
   const placedNodesRef = useRef<PlacedNode[]>([]);
 
   const [boxSize, setBoxSize] = useState({ width: 1200, height: 720 });
   const [expandedIds, setExpandedIds] = useState<string[]>([]);
   const [hoverToOpen, setHoverToOpen] = useState(true);
-  const [dragState, setDragState] = useState<{ id: string; dx: number; dy: number } | null>(null);
+  const [dragFx, setDragFx] = useState<DragFxMode>('halo');
+  const [draggingId, setDraggingId] = useState<string | null>(null);
   const [statusIdx, setStatusIdx] = useState(0);
 
-  // User-dragged resting positions persisted in localStorage
   const [customPositions, setCustomPositions] = useState<Record<string, { col: number; row: number }>>(
     () => {
       try {
@@ -202,6 +222,7 @@ export function MicroGridHub() {
       timers.forEach((t) => window.clearTimeout(t));
       timers.clear();
       if (cubeWaveRafRef.current) cancelAnimationFrame(cubeWaveRafRef.current);
+      if (dragRafRef.current) cancelAnimationFrame(dragRafRef.current);
     };
   }, []);
 
@@ -222,7 +243,7 @@ export function MicroGridHub() {
     return { cols, rows, cellW, cellH };
   }, [boxSize]);
 
-  // 60fps wave loop that only mutates cubes inside the wavefront
+  // 60fps wave loop through filler cubes
   const startCubeWaveLoop = useCallback(() => {
     if (cubeWaveRafRef.current) return;
 
@@ -233,7 +254,7 @@ export function MicroGridHub() {
       const prevActiveKeys = activeWaveKeysRef.current;
       const nextActiveKeys = new Set<string>();
 
-      cubeInnerRefs.current.forEach((item, key) => {
+      cubeRefs.current.forEach((item, key) => {
         let boost = 0;
         for (const w of active) {
           const progress = Math.max(0, Math.min(1, (t - w.startTime) / w.duration));
@@ -250,14 +271,14 @@ export function MicroGridHub() {
 
         if (boost > 0.015) {
           const s = 1 + boost * 0.16;
-          item.el.style.transform = `scale(${s.toFixed(3)})`;
-          item.el.style.borderColor = `rgba(255, 77, 77, ${(0.15 + boost * 0.7).toFixed(2)})`;
-          item.el.style.backgroundColor = `rgba(55, 16, 22, ${(boost * 0.85).toFixed(2)})`;
+          item.inner.style.transform = `scale(${s.toFixed(3)})`;
+          item.inner.style.borderColor = `rgba(255, 77, 77, ${(0.15 + boost * 0.7).toFixed(2)})`;
+          item.inner.style.backgroundColor = `rgba(55, 16, 22, ${(boost * 0.85).toFixed(2)})`;
           nextActiveKeys.add(key);
         } else if (prevActiveKeys.has(key)) {
-          item.el.style.transform = '';
-          item.el.style.borderColor = '';
-          item.el.style.backgroundColor = '';
+          item.inner.style.transform = '';
+          item.inner.style.borderColor = '';
+          item.inner.style.backgroundColor = '';
         }
       });
 
@@ -334,8 +355,130 @@ export function MicroGridHub() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [expandedIds.length, closeAll]);
 
-  // Global pointer listeners: smooth 60fps follow while holding, snap & overlap-check on drop
+  // Helper to compute valid non-overlapping drop cell
+  const findDropCell = useCallback(
+    (session: DragSession) => {
+      const { cols, rows, cellW, cellH } = gridMetrics;
+      const dCol = Math.round(session.dx / (cellW + GAP));
+      const dRow = Math.round(session.dy / (cellH + GAP));
+      const targetCol = Math.max(0, Math.min(cols - session.spanW, session.origCol + dCol));
+      const targetRow = Math.max(0, Math.min(rows - session.spanH, session.origRow + dRow));
+
+      const otherCells = new Set<string>();
+      for (const p of placedNodesRef.current) {
+        if (p.node.id === session.node.id) continue;
+        const offs = getShapeOccupiedOffsets(p.node.shape, p.isExpanded, p.w, p.h);
+        for (const [ox, oy] of offs) {
+          otherCells.add(`${p.col + ox}-${p.row + oy}`);
+        }
+      }
+
+      const myOffs = getShapeOccupiedOffsets(
+        session.node.shape,
+        session.isExpanded,
+        session.spanW,
+        session.spanH
+      );
+      const fitsAt = (c: number, r: number) => {
+        if (c < 0 || r < 0 || c + session.spanW > cols || r + session.spanH > rows) return false;
+        for (const [ox, oy] of myOffs) {
+          if (otherCells.has(`${c + ox}-${r + oy}`)) return false;
+        }
+        return true;
+      };
+
+      if (fitsAt(targetCol, targetRow)) return { col: targetCol, row: targetRow };
+
+      for (let rad = 1; rad <= 6; rad++) {
+        for (let dr = -rad; dr <= rad; dr++) {
+          for (let dc = -rad; dc <= rad; dc++) {
+            if (Math.abs(dr) !== rad && Math.abs(dc) !== rad) continue;
+            const cc = targetCol + dc;
+            const rr = targetRow + dr;
+            if (fitsAt(cc, rr)) return { col: cc, row: rr };
+          }
+        }
+      }
+      return { col: session.origCol, row: session.origRow };
+    },
+    [gridMetrics]
+  );
+
+  // Zero-rerender 60fps pointer drag: direct DOM transform + live filler absorption + ghost preview
   useEffect(() => {
+    const updateDragVisuals = () => {
+      dragRafRef.current = 0;
+      const session = dragSessionRef.current;
+      if (!session || !session.moved) return;
+
+      const el = nodeElRefs.current.get(session.node.id);
+      if (el) {
+        const scale = dragFx === 'halo' || dragFx === 'tilt' ? 1.05 : 1;
+        const rot = dragFx === 'tilt' ? session.tiltDeg : 0;
+        el.style.transform = `translate3d(${session.dx}px, ${session.dy}px, 0) rotate(${rot.toFixed(1)}deg) scale(${scale})`;
+      }
+
+      // Ghost slot preview
+      if (dragFx === 'ghost' && ghostElRef.current) {
+        const { cellW, cellH } = gridMetrics;
+        const drop = findDropCell(session);
+        const gx = drop.col * (cellW + GAP);
+        const gy = drop.row * (cellH + GAP);
+        const gw = session.spanW * cellW + (session.spanW - 1) * GAP;
+        const gh = session.spanH * cellH + (session.spanH - 1) * GAP;
+        ghostElRef.current.style.opacity = '1';
+        ghostElRef.current.style.transform = `translate3d(${gx}px, ${gy}px, 0)`;
+        ghostElRef.current.style.width = `${gw}px`;
+        ghostElRef.current.style.height = `${gh}px`;
+      }
+
+      // Live filler-cube absorption underneath carried shape (direct DOM, 0 React re-renders)
+      const { cellW, cellH } = gridMetrics;
+      const offs = getShapeOccupiedOffsets(
+        session.node.shape,
+        session.isExpanded,
+        session.spanW,
+        session.spanH
+      );
+      const cellCenters = offs.map(([ox, oy]) => ({
+        cx: (session.origCol + ox) * (cellW + GAP) + cellW / 2 + session.dx,
+        cy: (session.origRow + oy) * (cellH + GAP) + cellH / 2 + session.dy,
+      }));
+      const halfW = cellW * 0.62;
+      const halfH = cellH * 0.62;
+
+      const prevAbsorbed = absorbedDragKeysRef.current;
+      const nextAbsorbed = new Set<string>();
+
+      cubeRefs.current.forEach((item, key) => {
+        let hitDx = 0;
+        let hitDy = 0;
+        let isHit = false;
+        for (const c of cellCenters) {
+          const dx = c.cx - item.cx;
+          const dy = c.cy - item.cy;
+          if (Math.abs(dx) < halfW && Math.abs(dy) < halfH) {
+            hitDx = dx;
+            hitDy = dy;
+            isHit = true;
+            break;
+          }
+        }
+
+        if (isHit) {
+          const rot = (hitDx > 0 ? 1 : -1) * 28;
+          item.outer.style.transform = `translate3d(${(hitDx * 0.68).toFixed(1)}px, ${(hitDy * 0.68).toFixed(1)}px, 0) rotate(${rot}deg) scale(0.05)`;
+          item.outer.style.opacity = '0';
+          nextAbsorbed.add(key);
+        } else if (prevAbsorbed.has(key)) {
+          item.outer.style.transform = `translate3d(0px, 0px, 0) rotate(0deg) scale(${item.baseScale})`;
+          item.outer.style.opacity = `${item.baseOpacity}`;
+        }
+      });
+
+      absorbedDragKeysRef.current = nextAbsorbed;
+    };
+
     const onPointerMove = (e: PointerEvent) => {
       const session = dragSessionRef.current;
       if (!session) return;
@@ -344,72 +487,70 @@ export function MicroGridHub() {
       const dyPx = e.clientY - session.startY;
       if (!session.moved && Math.hypot(dxPx, dyPx) < 6) return;
 
-      session.moved = true;
+      if (!session.moved) {
+        session.moved = true;
+        setDraggingId(session.node.id);
+      }
+
+      const vx = e.clientX - session.lastX;
+      session.lastX = e.clientX;
       session.dx = dxPx;
       session.dy = dyPx;
-      setDragState({ id: session.node.id, dx: dxPx, dy: dyPx });
+      session.tiltDeg = Math.max(-9, Math.min(9, vx * 0.55));
+
+      if (!dragRafRef.current) {
+        dragRafRef.current = requestAnimationFrame(updateDragVisuals);
+      }
     };
 
     const onPointerUp = () => {
       const session = dragSessionRef.current;
       if (!session) return;
 
+      if (dragRafRef.current) {
+        cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = 0;
+      }
+
+      if (ghostElRef.current) {
+        ghostElRef.current.style.opacity = '0';
+      }
+
+      // Restore any drag-absorbed filler cubes
+      absorbedDragKeysRef.current.forEach((key) => {
+        const item = cubeRefs.current.get(key);
+        if (item) {
+          item.outer.style.transform = `translate3d(0px, 0px, 0) rotate(0deg) scale(${item.baseScale})`;
+          item.outer.style.opacity = `${item.baseOpacity}`;
+        }
+      });
+      absorbedDragKeysRef.current.clear();
+
       if (session.moved) {
-        const { cols, rows, cellW, cellH } = gridMetrics;
-        const dCol = Math.round(session.dx / (cellW + GAP));
-        const dRow = Math.round(session.dy / (cellH + GAP));
-        const targetCol = Math.max(0, Math.min(cols - session.spanW, session.origCol + dCol));
-        const targetRow = Math.max(0, Math.min(rows - session.spanH, session.origRow + dRow));
+        const { cellW, cellH } = gridMetrics;
+        const drop = findDropCell(session);
 
-        // Build set of cells occupied by all OTHER boxes
-        const otherCells = new Set<string>();
-        for (const p of placedNodesRef.current) {
-          if (p.node.id === session.node.id) continue;
-          const offs = getShapeOccupiedOffsets(p.node.shape, p.isExpanded, p.w, p.h);
-          for (const [ox, oy] of offs) {
-            otherCells.add(`${p.col + ox}-${p.row + oy}`);
-          }
-        }
+        // Drop straight from where you are holding it (residual transform -> 0) instead of jumping to origin
+        const el = nodeElRefs.current.get(session.node.id);
+        const residualX = (session.origCol - drop.col) * (cellW + GAP) + session.dx;
+        const residualY = (session.origRow - drop.row) * (cellH + GAP) + session.dy;
 
-        const myOffs = getShapeOccupiedOffsets(
-          session.node.shape,
-          session.isExpanded,
-          session.spanW,
-          session.spanH
-        );
-        const fitsAt = (c: number, r: number) => {
-          if (c < 0 || r < 0 || c + session.spanW > cols || r + session.spanH > rows) return false;
-          for (const [ox, oy] of myOffs) {
-            if (otherCells.has(`${c + ox}-${r + oy}`)) return false;
-          }
-          return true;
-        };
+        setCustomPositions((prev) => ({
+          ...prev,
+          [session.node.id]: { col: drop.col, row: drop.row },
+        }));
 
-        let dropCol: number | null = fitsAt(targetCol, targetRow) ? targetCol : null;
-        let dropRow: number | null = dropCol !== null ? targetRow : null;
-
-        // If overlapping another box, find nearest non-overlapping cell
-        if (dropCol === null) {
-          for (let rad = 1; rad <= 6 && dropCol === null; rad++) {
-            for (let dr = -rad; dr <= rad && dropCol === null; dr++) {
-              for (let dc = -rad; dc <= rad && dropCol === null; dc++) {
-                if (Math.abs(dr) !== rad && Math.abs(dc) !== rad) continue;
-                const cc = targetCol + dc;
-                const rr = targetRow + dr;
-                if (fitsAt(cc, rr)) {
-                  dropCol = cc;
-                  dropRow = rr;
-                }
-              }
-            }
-          }
-        }
-
-        if (dropCol !== null && dropRow !== null) {
-          setCustomPositions((prev) => ({
-            ...prev,
-            [session.node.id]: { col: dropCol, row: dropRow },
-          }));
+        if (el) {
+          el.style.transition = 'none';
+          el.style.transform = `translate3d(${residualX}px, ${residualY}px, 0)`;
+          requestAnimationFrame(() => {
+            el.style.transition = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)';
+            el.style.transform = 'translate3d(0px, 0px, 0)';
+            window.setTimeout(() => {
+              el.style.transition = '';
+              el.style.transform = '';
+            }, 240);
+          });
         }
 
         justDraggedRef.current = true;
@@ -419,7 +560,7 @@ export function MicroGridHub() {
       }
 
       dragSessionRef.current = null;
-      setDragState(null);
+      setDraggingId(null);
     };
 
     window.addEventListener('pointermove', onPointerMove);
@@ -428,7 +569,7 @@ export function MicroGridHub() {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
     };
-  }, [gridMetrics]);
+  }, [gridMetrics, dragFx, findDropCell]);
 
   const startDrag = (
     e: React.PointerEvent,
@@ -445,6 +586,7 @@ export function MicroGridHub() {
       node,
       startX: e.clientX,
       startY: e.clientY,
+      lastX: e.clientX,
       origCol: col,
       origRow: row,
       spanW: w,
@@ -452,11 +594,12 @@ export function MicroGridHub() {
       isExpanded,
       dx: 0,
       dy: 0,
+      tiltDeg: 0,
       moved: false,
     };
   };
 
-  // Compute resting positions, then push non-overlapping boxes away from opened boxes
+  // Compute resting positions, then cascade-push ALL overlapping boxes (including chains!)
   const { placedNodes, fluidCubes } = useMemo(() => {
     const { cols, rows, cellW, cellH } = gridMetrics;
 
@@ -475,14 +618,12 @@ export function MicroGridHub() {
       return { node, col, row, w, h, isExpanded };
     });
 
-    // Push other boxes away when any box is open (returns cleanly when all close)
     if (expandedIds.length > 0) {
-      for (let pass = 0; pass < 6; pass++) {
+      for (let pass = 0; pass < 10; pass++) {
         for (let i = 0; i < placed.length; i++) {
           const a = placed[i];
           for (let j = i + 1; j < placed.length; j++) {
             const b = placed[j];
-            if (!a.isExpanded && !b.isExpanded) continue;
 
             const overlapX = Math.min(a.col + a.w, b.col + b.w) - Math.max(a.col, b.col);
             const overlapY = Math.min(a.row + a.h, b.row + b.h) - Math.max(a.row, b.row);
@@ -493,9 +634,9 @@ export function MicroGridHub() {
               const bCenterX = b.col + b.w / 2;
               const bCenterY = b.row + b.h / 2;
 
-              // Prefer pushing the unexpanded box; if both expanded, push both equally
-              const pushA = !a.isExpanded ? 1 : b.isExpanded ? 0.5 : 0;
-              const pushB = !b.isExpanded ? 1 : a.isExpanded ? 0.5 : 0;
+              // Expanded boxes stay anchored while unopened boxes cascade-push away from each other
+              const pushA = !a.isExpanded && !b.isExpanded ? 0.5 : !a.isExpanded ? 1 : b.isExpanded ? 0.5 : 0;
+              const pushB = !a.isExpanded && !b.isExpanded ? 0.5 : !b.isExpanded ? 1 : a.isExpanded ? 0.5 : 0;
 
               if (overlapX <= overlapY) {
                 const dir = bCenterX >= aCenterX ? 1 : -1;
@@ -512,12 +653,8 @@ export function MicroGridHub() {
       }
     }
 
-    placedNodesRef.current = placed;
-
-    // Reserve occupied cells from the final placed positions (except a currently dragged piece,
-    // whose vacated cells fill back in as it moves away, while its live carried position absorbs cubes below it)
     const occupiedCells = new Set<string>();
-    const absorbRects: {
+    const expandedRects: {
       cx: number;
       cy: number;
       halfW: number;
@@ -525,32 +662,17 @@ export function MicroGridHub() {
     }[] = [];
 
     for (const p of placed) {
-      const isBeingDragged = dragState?.id === p.node.id;
       const offsets = getShapeOccupiedOffsets(p.node.shape, p.isExpanded, p.w, p.h);
-
-      if (!isBeingDragged) {
-        for (const [dx, dy] of offsets) {
-          occupiedCells.add(`${p.col + dx}-${p.row + dy}`);
-        }
-      } else if (dragState) {
-        for (const [dx, dy] of offsets) {
-          const cx = (p.col + dx) * (cellW + GAP) + cellW / 2 + dragState.dx;
-          const cy = (p.row + dy) * (cellH + GAP) + cellH / 2 + dragState.dy;
-          absorbRects.push({
-            cx,
-            cy,
-            halfW: cellW * 0.62,
-            halfH: cellH * 0.62,
-          });
-        }
+      for (const [dx, dy] of offsets) {
+        occupiedCells.add(`${p.col + dx}-${p.row + dy}`);
       }
 
-      if (p.isExpanded && !isBeingDragged) {
+      if (p.isExpanded) {
         const left = p.col * (cellW + GAP);
         const top = p.row * (cellH + GAP);
         const width = p.w * cellW + (p.w - 1) * GAP;
         const height = p.h * cellH + (p.h - 1) * GAP;
-        absorbRects.push({
+        expandedRects.push({
           cx: left + width / 2,
           cy: top + height / 2,
           halfW: width / 2,
@@ -599,12 +721,12 @@ export function MicroGridHub() {
       }
     }
 
-    if (absorbRects.length > 0) {
+    if (expandedRects.length > 0) {
       for (const cube of cubes) {
         const ccx = cube.x + cellW / 2;
         const ccy = cube.y + cellH / 2;
 
-        for (const rect of absorbRects) {
+        for (const rect of expandedRects) {
           const dx = rect.cx - ccx;
           const dy = rect.cy - ccy;
           if (Math.abs(dx) < rect.halfW && Math.abs(dy) < rect.halfH) {
@@ -632,10 +754,14 @@ export function MicroGridHub() {
     }));
 
     return { placedNodes: placed, fluidCubes: finalCubes };
-  }, [gridMetrics, expandedIds, customPositions, dragState]);
+  }, [gridMetrics, expandedIds, customPositions]);
+
+  useEffect(() => {
+    placedNodesRef.current = placedNodes;
+  }, [placedNodes]);
 
   const openNode = (node: MicroNode, col: number, row: number) => {
-    if (dragState || justDraggedRef.current) return;
+    if (draggingId || justDraggedRef.current) return;
     const { cols, rows, cellW, cellH } = gridMetrics;
     const ew = Math.min(cols, node.expandCols);
     const eh = Math.min(rows, node.expandRows);
@@ -700,6 +826,22 @@ export function MicroGridHub() {
     });
   };
 
+  const getDragLiftClasses = (isDragging: boolean) => {
+    if (!isDragging) return '';
+    switch (dragFx) {
+      case 'halo':
+        return 'shadow-[0_18px_45px_rgba(255,77,77,0.38)] ring-2 ring-[#ff4d4d]/80';
+      case 'tilt':
+        return 'shadow-[0_16px_38px_rgba(0,0,0,0.65)] ring-1 ring-[#ff4d4d]/60';
+      case 'beacon':
+        return 'ring-2 ring-[#ff4d4d] shadow-[0_0_30px_rgba(255,77,77,0.55)] animate-pulse';
+      case 'ghost':
+      case 'off':
+      default:
+        return '';
+    }
+  };
+
   const { cellW, cellH, cols, rows } = gridMetrics;
   const hasCustomPositions = Object.keys(customPositions).length > 0;
 
@@ -707,13 +849,13 @@ export function MicroGridHub() {
     <div className="relative w-full h-screen overflow-hidden bg-[#050506] text-neutral-100 p-1.5 sm:p-2 select-none">
       <LavaBackground />
 
-      {/* Bottom Toggle: Hover-to-Open vs Click-to-Open + Reset Layout */}
+      {/* Bottom Controls: Open Mode + DragFX Mode + Reset Layout */}
       {!gameMode && (
-        <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-50 flex items-center gap-1 p-1 rounded-full bg-[#0a090b]/90 backdrop-blur-xl border border-neutral-800/90 shadow-2xl">
+        <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-50 flex flex-wrap items-center justify-center gap-1.5 p-1.5 px-2.5 rounded-2xl sm:rounded-full bg-[#0a090b]/90 backdrop-blur-xl border border-neutral-800/90 shadow-2xl">
           <button
             type="button"
             onClick={() => setHoverToOpen((v) => !v)}
-            className={`px-3 py-1 rounded-full text-[11px] font-mono transition-all ${
+            className={`px-2.5 py-1 rounded-full text-[11px] font-mono transition-all ${
               hoverToOpen
                 ? 'bg-[#ff4d4d] text-white font-semibold shadow-sm'
                 : 'text-neutral-300 hover:text-white hover:bg-neutral-800/70'
@@ -722,15 +864,38 @@ export function MicroGridHub() {
             {hoverToOpen ? 'Open: Hover' : 'Open: Click'}
           </button>
 
-          {hasCustomPositions && (
+          <div className="w-px h-4 bg-neutral-800" />
+
+          <span className="px-1 text-[10px] font-mono uppercase tracking-wider text-neutral-500 hidden sm:inline">
+            DragFX
+          </span>
+          {DRAG_FX_OPTIONS.map((opt) => (
             <button
+              key={opt.id}
               type="button"
-              onClick={() => setCustomPositions({})}
-              className="px-2.5 py-1 rounded-full text-[11px] font-mono text-neutral-400 hover:text-white hover:bg-neutral-800/70 transition-colors"
-              title="Reset dragged pieces to default positions"
+              onClick={() => setDragFx(opt.id)}
+              className={`px-2 py-1 rounded-full text-[11px] font-mono transition-all ${
+                dragFx === opt.id
+                  ? 'bg-neutral-100 text-neutral-950 font-semibold'
+                  : 'text-neutral-400 hover:text-white hover:bg-neutral-800/70'
+              }`}
             >
-              Reset Layout
+              {opt.label}
             </button>
+          ))}
+
+          {hasCustomPositions && (
+            <>
+              <div className="w-px h-4 bg-neutral-800" />
+              <button
+                type="button"
+                onClick={() => setCustomPositions({})}
+                className="px-2.5 py-1 rounded-full text-[11px] font-mono text-neutral-400 hover:text-white hover:bg-neutral-800/70 transition-colors"
+                title="Reset dragged pieces to default positions"
+              >
+                Reset
+              </button>
+            </>
           )}
         </div>
       )}
@@ -773,6 +938,14 @@ export function MicroGridHub() {
 
       {/* GPU-Accelerated Morphing & Fluid Canvas */}
       <div ref={containerRef} className="relative w-full h-full">
+        {/* Ghost drop target preview */}
+        <div
+          ref={ghostElRef}
+          aria-hidden="true"
+          style={{ opacity: 0 }}
+          className="pointer-events-none absolute top-0 left-0 z-15 rounded-[4px] border-2 border-dashed border-[#ff4d4d]/75 bg-[#ff4d4d]/10 transition-opacity duration-100"
+        />
+
         {gameMode ? (
           <div
             style={{
@@ -805,6 +978,14 @@ export function MicroGridHub() {
             {fluidCubes.map((cube) => (
               <div
                 key={`f-${cube.key}`}
+                ref={(outer) => {
+                  const existing = cubeRefs.current.get(cube.key);
+                  if (outer && existing) {
+                    existing.outer = outer;
+                    existing.baseScale = cube.currentScale;
+                    existing.baseOpacity = cube.opacity;
+                  }
+                }}
                 style={{
                   left: cube.homeX,
                   top: cube.homeY,
@@ -813,18 +994,22 @@ export function MicroGridHub() {
                   opacity: cube.opacity,
                   transform: `translate3d(${cube.dx.toFixed(1)}px, ${cube.dy.toFixed(1)}px, 0) rotate(${cube.rotDeg.toFixed(1)}deg) scale(${cube.currentScale.toFixed(3)})`,
                 }}
-                className="absolute z-10 transition-[transform,opacity] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                className="absolute z-10 transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
               >
                 <div
-                  ref={(el) => {
-                    if (el) {
-                      cubeInnerRefs.current.set(cube.key, {
-                        el,
+                  ref={(inner) => {
+                    if (inner) {
+                      const prev = cubeRefs.current.get(cube.key);
+                      cubeRefs.current.set(cube.key, {
+                        outer: prev?.outer ?? (inner.parentElement as HTMLDivElement),
+                        inner,
                         cx: cube.homeX + cellW / 2,
                         cy: cube.homeY + cellH / 2,
+                        baseScale: cube.currentScale,
+                        baseOpacity: cube.opacity,
                       });
                     } else {
-                      cubeInnerRefs.current.delete(cube.key);
+                      cubeRefs.current.delete(cube.key);
                     }
                   }}
                   style={
@@ -853,10 +1038,7 @@ export function MicroGridHub() {
               const height = rawHeight - padY * 2;
 
               const isLShape = !isExpanded && (node.shape === 'L-bl' || node.shape === 'L-br');
-              const isDragging = dragState?.id === node.id;
-              const dragTransform = isDragging
-                ? `translate3d(${dragState.dx}px, ${dragState.dy}px, 0)`
-                : undefined;
+              const isDragging = draggingId === node.id;
               const swayDur = `${4.0 + (idx % 4) * 0.5}s`;
               const swayDelay = `${-(idx * 0.45).toFixed(2)}s`;
 
@@ -875,27 +1057,34 @@ export function MicroGridHub() {
                 return (
                   <div
                     key={node.id}
+                    ref={(el) => {
+                      if (el) nodeElRefs.current.set(node.id, el);
+                      else nodeElRefs.current.delete(node.id);
+                    }}
                     style={
                       {
                         left,
                         top,
                         width,
                         height,
-                        transform: dragTransform,
                         '--sway-dur': swayDur,
                         '--sway-delay': swayDelay,
                       } as React.CSSProperties
                     }
                     className={`group absolute pointer-events-none ${
                       isDragging
-                        ? 'z-50 transition-none'
+                        ? 'z-50'
                         : 'z-20 transition-[left,top,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]'
                     }`}
                   >
                     <div className="w-full h-full relative animate-cube-sway">
                       <svg
                         viewBox={`0 0 ${bw} ${bh}`}
-                        className="w-full h-full overflow-visible"
+                        className={`w-full h-full overflow-visible ${
+                          isDragging && dragFx !== 'off'
+                            ? 'drop-shadow-[0_12px_28px_rgba(255,77,77,0.45)]'
+                            : ''
+                        }`}
                       >
                         <defs>
                           <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
@@ -919,7 +1108,11 @@ export function MicroGridHub() {
                             if (!hoverToOpen) openNode(node, col, row);
                           }}
                           className={`pointer-events-auto cursor-grab active:cursor-grabbing stroke-[#991b1b] transition-colors duration-200 ${
-                            hoverToOpen ? '' : 'group-hover:stroke-[#ff4d4d]'
+                            isDragging
+                              ? 'stroke-[#ff4d4d]'
+                              : hoverToOpen
+                                ? ''
+                                : 'group-hover:stroke-[#ff4d4d]'
                           }`}
                           fill={`url(#${gradId})`}
                           strokeWidth="1.5"
@@ -968,7 +1161,11 @@ export function MicroGridHub() {
 
                 const innerCube = (
                   <div className="w-full h-full animate-cube-sway">
-                    <div className="w-full h-full rounded-[4px] border overflow-hidden transition-colors duration-200 bg-gradient-to-br from-[#251013] via-[#140d10] to-[#0e0b0d] group-hover:from-[#361318] group-hover:to-[#160c0f] border-[#7f1d1d] shimmer-pulse group-hover:border-[#ff4d4d] flex items-center justify-center">
+                    <div
+                      className={`w-full h-full rounded-[4px] border overflow-hidden transition-colors duration-200 bg-gradient-to-br from-[#251013] via-[#140d10] to-[#0e0b0d] group-hover:from-[#361318] group-hover:to-[#160c0f] border-[#7f1d1d] shimmer-pulse group-hover:border-[#ff4d4d] flex items-center justify-center ${getDragLiftClasses(
+                        isDragging
+                      )}`}
+                    >
                       <div className="flex flex-col items-center justify-center gap-1 p-1 text-center">
                         <NodeIcon
                           name={node.iconName}
@@ -988,7 +1185,6 @@ export function MicroGridHub() {
                   top,
                   width,
                   height,
-                  transform: dragTransform,
                   '--sway-dur': swayDur,
                   '--sway-delay': swayDelay,
                 } as React.CSSProperties;
@@ -997,6 +1193,10 @@ export function MicroGridHub() {
                   return (
                     <a
                       key={node.id}
+                      ref={(el) => {
+                        if (el) nodeElRefs.current.set(node.id, el);
+                        else nodeElRefs.current.delete(node.id);
+                      }}
                       href={node.url}
                       target="_blank"
                       rel="noopener noreferrer"
@@ -1012,7 +1212,7 @@ export function MicroGridHub() {
                       }}
                       className={`group absolute cursor-grab active:cursor-grabbing ${
                         isDragging
-                          ? 'z-50 transition-none'
+                          ? 'z-50'
                           : 'z-20 transition-[left,top] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
                       }`}
                     >
@@ -1029,6 +1229,10 @@ export function MicroGridHub() {
                 return (
                   <button
                     key={node.id}
+                    ref={(el) => {
+                      if (el) nodeElRefs.current.set(node.id, el);
+                      else nodeElRefs.current.delete(node.id);
+                    }}
                     type="button"
                     style={commonStyle}
                     onPointerDown={(e) => startDrag(e, node, col, row, w, h, false)}
@@ -1043,7 +1247,7 @@ export function MicroGridHub() {
                     }}
                     className={`group absolute cursor-grab active:cursor-grabbing text-left ${
                       isDragging
-                        ? 'z-50 transition-none'
+                        ? 'z-50'
                         : 'z-20 transition-[left,top] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
                     }`}
                   >
@@ -1060,13 +1264,16 @@ export function MicroGridHub() {
               return (
                 <div
                   key={node.id}
+                  ref={(el) => {
+                    if (el) nodeElRefs.current.set(node.id, el);
+                    else nodeElRefs.current.delete(node.id);
+                  }}
                   style={
                     {
                       left,
                       top,
                       width,
                       height,
-                      transform: dragTransform,
                       '--sway-dur': swayDur,
                       '--sway-delay': swayDelay,
                     } as React.CSSProperties
@@ -1093,7 +1300,7 @@ export function MicroGridHub() {
                   }}
                   className={`group absolute contain-layout ${
                     isDragging
-                      ? 'z-50 cursor-grabbing transition-none'
+                      ? 'z-50 cursor-grabbing'
                       : `transition-[left,top,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                           isExpanded ? 'z-30 cursor-grab' : 'z-20 cursor-grab'
                         }`
@@ -1101,7 +1308,9 @@ export function MicroGridHub() {
                 >
                   <div className={`w-full h-full ${isExpanded ? '' : 'animate-cube-sway'}`}>
                     <div
-                      className={`w-full h-full rounded-[4px] border overflow-hidden transition-colors duration-200 ${
+                      className={`w-full h-full rounded-[4px] border overflow-hidden transition-colors duration-200 ${getDragLiftClasses(
+                        isDragging
+                      )} ${
                         isExpanded
                           ? 'bg-gradient-to-br from-[#2a1014] via-[#150c0f] to-[#0b090b] border-[#ff4d4d] p-3 sm:p-3.5 flex flex-col justify-between shadow-[0_0_25px_rgba(255,77,77,0.18)]'
                           : `bg-gradient-to-br from-[#251013] via-[#140d10] to-[#0e0b0d] border-[#7f1d1d] shimmer-pulse ${
