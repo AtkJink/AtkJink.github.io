@@ -23,14 +23,70 @@ import {
   getShapeBaseSpan,
   getShapeOccupiedOffsets,
   MICRO_NODES,
-  WORKSHOP_NODES,
-  WORKSHOP_SHOWCASE_DATA,
+  SUB_HUBS,
   type MicroNode,
-  type WorkshopCategoryId,
+  type SubHubId,
 } from '../data/microGridData';
 import { LavaBackground } from './LavaBackground';
 
 type DragFxMode = 'ghost' | 'halo' | 'tilt';
+type SubHubTriggerMode = 'bar' | 'hold' | 'double-tap' | 'instant';
+type GridDensityMode = 'compact' | 'default' | 'large';
+type AccentPresetId = 'crimson' | 'cyan' | 'emerald' | 'violet' | 'amber';
+
+export interface HubSettings {
+  dragFx: DragFxMode;
+  subHubTrigger: SubHubTriggerMode;
+  portalLabel: string;
+  showSubLinks: boolean;
+  autoCloseMs: number;
+  lockLayout: boolean;
+  cubeSway: boolean;
+  cubeShimmer: boolean;
+  showTooltips: boolean;
+  lavaBackdrop: boolean;
+  gridDensity: GridDensityMode;
+  clock24h: boolean;
+  clockSeconds: boolean;
+  accentColor: AccentPresetId;
+}
+
+const HUB_SETTINGS_KEY = 'atkjink_hub_settings';
+
+const DEFAULT_HUB_SETTINGS: HubSettings = {
+  dragFx: 'ghost',
+  subHubTrigger: 'bar',
+  portalLabel: 'Enter Hub',
+  showSubLinks: true,
+  autoCloseMs: 5000,
+  lockLayout: false,
+  cubeSway: true,
+  cubeShimmer: true,
+  showTooltips: true,
+  lavaBackdrop: true,
+  gridDensity: 'default',
+  clock24h: false,
+  clockSeconds: true,
+  accentColor: 'crimson',
+};
+
+function loadHubSettings(): HubSettings {
+  try {
+    const raw = localStorage.getItem(HUB_SETTINGS_KEY);
+    if (!raw) return DEFAULT_HUB_SETTINGS;
+    return { ...DEFAULT_HUB_SETTINGS, ...JSON.parse(raw) };
+  } catch {
+    return DEFAULT_HUB_SETTINGS;
+  }
+}
+
+function saveHubSettings(settings: HubSettings) {
+  try {
+    localStorage.setItem(HUB_SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 const DRAG_FX_OPTIONS: { id: DragFxMode; label: string }[] = [
   { id: 'ghost', label: 'Ghost' },
@@ -38,9 +94,38 @@ const DRAG_FX_OPTIONS: { id: DragFxMode; label: string }[] = [
   { id: 'tilt', label: 'Tilt' },
 ];
 
+const TRIGGER_MODE_OPTIONS: { id: SubHubTriggerMode; label: string; hint: string }[] = [
+  { id: 'bar', label: 'Portal Bar', hint: 'Full-width CTA bar inside expanded cards' },
+  { id: 'hold', label: 'Hold Warp', hint: 'Press & hold button for 450ms to enter' },
+  { id: 'double-tap', label: 'Double-Tap', hint: 'Double-click any tile to warp directly' },
+  { id: 'instant', label: 'Instant', hint: 'Single-click collapsed tiles to warp immediately' },
+];
+
+const PORTAL_LABEL_OPTIONS = ['Enter Hub', 'Launch', 'Explore', 'Dive In'];
+
+const AUTO_CLOSE_OPTIONS = [
+  { value: 0, label: 'Off' },
+  { value: 3000, label: '3s' },
+  { value: 5000, label: '5s' },
+  { value: 10000, label: '10s' },
+];
+
+const DENSITY_OPTIONS: { id: GridDensityMode; label: string; desktop: number; mobile: number }[] = [
+  { id: 'compact', label: 'Compact', desktop: 52, mobile: 46 },
+  { id: 'default', label: 'Default', desktop: 62, mobile: 54 },
+  { id: 'large', label: 'Large', desktop: 74, mobile: 62 },
+];
+
+const ACCENT_PRESETS: Record<AccentPresetId, { label: string; hex: string; hueRotate: number }> = {
+  crimson: { label: 'Crimson', hex: '#ff4d4d', hueRotate: 0 },
+  cyan: { label: 'Cyan', hex: '#06b6d4', hueRotate: 185 },
+  emerald: { label: 'Emerald', hex: '#10b981', hueRotate: 155 },
+  violet: { label: 'Violet', hex: '#8b5cf6', hueRotate: 265 },
+  amber: { label: 'Amber', hex: '#f59e0b', hueRotate: 38 },
+};
+
 const RIPPLE_SPEED = 0.65;
 const GAP = 5;
-const AUTO_CLOSE_MS = 5000;
 
 function getInitialBoxSize() {
   if (typeof window === 'undefined') return { width: 1200, height: 720 };
@@ -50,8 +135,11 @@ function getInitialBoxSize() {
     height: Math.max(320, window.innerHeight - pad),
   };
 }
-function getPositionsStorageKey(view: 'main' | 'workshop'): string {
-  return view === 'workshop' ? 'atkjink_workshop_positions' : 'atkjink_hub_positions';
+function getPositionsStorageKey(view: 'main' | 'subhub', subHubId?: SubHubId): string {
+  if (view === 'subhub' && subHubId) {
+    return subHubId === 'workshop' ? 'atkjink_workshop_positions' : `atkjink_subhub_${subHubId}_positions`;
+  }
+  return 'atkjink_hub_positions';
 }
 
 function readStoredPositions(key: string): Record<string, { col: number; row: number }> {
@@ -64,7 +152,7 @@ function readStoredPositions(key: string): Record<string, { col: number; row: nu
 }
 
 /** Isolated clock so 1-second ticks never re-render the grid */
-function LiveClockReadout() {
+function LiveClockReadout({ hour12 = true, showSeconds = true }: { hour12?: boolean; showSeconds?: boolean }) {
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -72,7 +160,12 @@ function LiveClockReadout() {
     return () => clearInterval(timer);
   }, []);
 
-  const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const timeStr = now.toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: showSeconds ? '2-digit' : undefined,
+    hour12,
+  });
   const dateStr = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
 
   return (
@@ -80,6 +173,78 @@ function LiveClockReadout() {
       <p className="font-mono text-lg sm:text-xl font-bold text-white leading-tight">{timeStr}</p>
       <p className="font-mono text-[10px] text-neutral-400">{dateStr}</p>
     </div>
+  );
+}
+
+/** Tactile hold-to-warp CTA button */
+function HoldToWarpButton({
+  label,
+  shortCode,
+  onTrigger,
+}: {
+  label: string;
+  shortCode: string;
+  onTrigger: (origin: { x: number; y: number }) => void;
+}) {
+  const [progress, setProgress] = useState(0);
+  const rafRef = useRef<number>(0);
+  const startRef = useRef<number>(0);
+  const triggeredRef = useRef(false);
+  const HOLD_MS = 450;
+
+  const cancelHold = () => {
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
+    }
+    setProgress(0);
+  };
+
+  useEffect(() => cancelHold, []);
+
+  const startHold = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    triggeredRef.current = false;
+    startRef.current = performance.now();
+    const origin = { x: e.clientX, y: e.clientY };
+
+    const tick = (now: number) => {
+      const p = Math.min(1, (now - startRef.current) / HOLD_MS);
+      setProgress(p);
+      if (p >= 1 && !triggeredRef.current) {
+        triggeredRef.current = true;
+        cancelHold();
+        onTrigger(origin);
+        return;
+      }
+      rafRef.current = requestAnimationFrame(tick);
+    };
+
+    rafRef.current = requestAnimationFrame(tick);
+  };
+
+  return (
+    <button
+      type="button"
+      onPointerDown={startHold}
+      onPointerUp={(e) => {
+        e.stopPropagation();
+        cancelHold();
+      }}
+      onPointerLeave={cancelHold}
+      onPointerCancel={cancelHold}
+      onClick={(e) => e.stopPropagation()}
+      className="relative w-full overflow-hidden rounded-lg border border-[#ff4d4d]/60 bg-[#1c0c0f] px-3 py-1.5 text-left transition-colors hover:border-[#ff4d4d] select-none"
+    >
+      <span
+        style={{ width: `${Math.round(progress * 100)}%` }}
+        className="pointer-events-none absolute inset-y-0 left-0 bg-[#ff4d4d]/80 transition-none"
+      />
+      <span className="relative z-10 flex items-center justify-between gap-2 font-mono text-[11px] font-semibold text-white">
+        <span>{progress > 0 ? 'Warping...' : `Hold: ${label}`}</span>
+        <span className="rounded bg-black/40 px-1.5 py-0.5 text-[9px] text-[#ff4d4d]">/{shortCode}</span>
+      </span>
+    </button>
   );
 }
 
@@ -119,16 +284,19 @@ function NodeIcon({ name, className }: { name: MicroNode['iconName']; className?
   }
 }
 
-function WorkshopStageContent({
+function SubHubStageContent({
+  subHubId,
   categoryId,
   onNavigate,
   onClose,
 }: {
-  categoryId: WorkshopCategoryId;
+  subHubId: SubHubId;
+  categoryId: string;
   onNavigate?: (route: string, origin?: { x: number; y: number }) => void;
   onClose?: () => void;
 }) {
-  const category = WORKSHOP_SHOWCASE_DATA[categoryId];
+  const hub = SUB_HUBS[subHubId];
+  const category = hub.categories[categoryId] ?? hub.categories[hub.defaultCategory];
   const [selectedItemId, setSelectedItemId] = useState<string>(category.items[0]?.id ?? '');
 
   useEffect(() => {
@@ -196,9 +364,23 @@ function WorkshopStageContent({
             <span className="font-mono text-[10px] uppercase tracking-wider text-[#ff4d4d]">
               {activeItem.tag} · {activeItem.meta}
             </span>
-            {activeItem.aspect && (
-              <span className="font-mono text-[10px] text-neutral-500">{activeItem.aspect}</span>
-            )}
+            <div className="flex items-center gap-2">
+              {activeItem.aspect && (
+                <span className="font-mono text-[10px] text-neutral-500">{activeItem.aspect}</span>
+              )}
+              {activeItem.url && (
+                <a
+                  href={activeItem.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold hover:opacity-90 transition-opacity"
+                >
+                  <span>{activeItem.actionLabel ?? 'Visit'}</span>
+                  <ArrowUpRight className="w-3 h-3" />
+                </a>
+              )}
+            </div>
           </div>
           <h3 className="font-display text-sm font-semibold text-white">{activeItem.title}</h3>
           <p className="text-xs text-neutral-300 mt-1 leading-relaxed">{activeItem.summary}</p>
@@ -308,22 +490,31 @@ interface DragSession {
 }
 
 export interface MicroGridHubProps {
-  view?: 'main' | 'workshop';
-  workshopCategory?: WorkshopCategoryId;
+  view?: 'main' | 'subhub';
+  subHubId?: SubHubId;
+  subHubCategory?: string;
   expandedIds?: string[];
   onExpandedIdsChange?: (next: string[] | ((prev: string[]) => string[])) => void;
   onNavigate?: (route: string, origin?: { x: number; y: number }) => void;
 }
 
+function findOptionIdForCategory(nodes: MicroNode[], categoryId?: string): string | null {
+  if (!categoryId) return null;
+  const match = nodes.find((n) => n.kind === 'option' && n.categoryId === categoryId);
+  return match?.id ?? null;
+}
+
 export function MicroGridHub({
   view = 'main',
-  workshopCategory = 'art',
+  subHubId = 'workshop',
+  subHubCategory,
   expandedIds: controlledExpandedIds,
   onExpandedIdsChange,
   onNavigate,
 }: MicroGridHubProps) {
-  const nodes = view === 'workshop' ? WORKSHOP_NODES : MICRO_NODES;
-  const storageKey = getPositionsStorageKey(view);
+  const activeSubHub = view === 'subhub' ? SUB_HUBS[subHubId] : null;
+  const nodes = activeSubHub ? activeSubHub.nodes : MICRO_NODES;
+  const storageKey = getPositionsStorageKey(view, subHubId);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const autoCloseTimersRef = useRef<Map<string, number>>(new Map());
@@ -356,10 +547,24 @@ export function MicroGridHub({
     },
     [onExpandedIdsChange]
   );
-  const [workshopOpenId, setWorkshopOpenId] = useState<string | null>(() =>
-    view === 'workshop' ? `ws-${workshopCategory}` : null
+  const [subHubOpenId, setSubHubOpenId] = useState<string | null>(() =>
+    activeSubHub
+      ? findOptionIdForCategory(activeSubHub.nodes, subHubCategory ?? activeSubHub.defaultCategory)
+      : null
   );
-  const [dragFx, setDragFx] = useState<DragFxMode>('ghost');
+  const [hubSettings, setHubSettings] = useState<HubSettings>(() => loadHubSettings());
+  const dragFx = hubSettings.dragFx;
+  const updateSetting = useCallback(<K extends keyof HubSettings>(key: K, value: HubSettings[K]) => {
+    setHubSettings((prev) => {
+      const next = { ...prev, [key]: value };
+      saveHubSettings(next);
+      return next;
+    });
+  }, []);
+  const resetAllSettings = useCallback(() => {
+    setHubSettings(DEFAULT_HUB_SETTINGS);
+    saveHubSettings(DEFAULT_HUB_SETTINGS);
+  }, []);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -375,12 +580,14 @@ export function MicroGridHub({
   }, [storageKey]);
 
   useEffect(() => {
-    if (view === 'workshop') {
-      setWorkshopOpenId(`ws-${workshopCategory}`);
+    if (activeSubHub) {
+      setSubHubOpenId(
+        findOptionIdForCategory(activeSubHub.nodes, subHubCategory ?? activeSubHub.defaultCategory)
+      );
     } else {
-      setWorkshopOpenId(null);
+      setSubHubOpenId(null);
     }
-  }, [view, workshopCategory]);
+  }, [activeSubHub, subHubCategory]);
 
   useEffect(() => {
     try {
@@ -423,13 +630,14 @@ export function MicroGridHub({
   }, []);
 
   const gridMetrics = useMemo(() => {
-    const target = boxSize.width < 640 ? 54 : 62;
+    const density = DENSITY_OPTIONS.find((d) => d.id === hubSettings.gridDensity) ?? DENSITY_OPTIONS[1];
+    const target = boxSize.width < 640 ? density.mobile : density.desktop;
     const cols = Math.max(6, Math.floor((boxSize.width + GAP) / (target + GAP)));
     const rows = Math.max(8, Math.floor((boxSize.height + GAP) / (target + GAP)));
     const cellW = (boxSize.width - GAP * (cols - 1)) / cols;
     const cellH = (boxSize.height - GAP * (rows - 1)) / rows;
     return { cols, rows, cellW, cellH };
-  }, [boxSize]);
+  }, [boxSize, hubSettings.gridDensity]);
 
   // 60fps wave loop through filler cubes
   const startCubeWaveLoop = useCallback(() => {
@@ -516,12 +724,13 @@ export function MicroGridHub({
   const scheduleAutoClose = useCallback(
     (node: MicroNode, col: number, row: number) => {
       clearAutoClose(node.id);
+      if (hubSettings.autoCloseMs <= 0) return;
       const timer = window.setTimeout(() => {
         closeNode(node, col, row);
-      }, AUTO_CLOSE_MS);
+      }, hubSettings.autoCloseMs);
       autoCloseTimersRef.current.set(node.id, timer);
     },
-    [clearAutoClose, closeNode]
+    [clearAutoClose, closeNode, hubSettings.autoCloseMs]
   );
 
   const closeAll = useCallback(() => {
@@ -784,6 +993,7 @@ export function MicroGridHub({
     h: number,
     isExpanded: boolean
   ) => {
+    if (hubSettings.lockLayout) return;
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest('a, button') && isExpanded) return;
     dragSessionRef.current = {
@@ -808,7 +1018,7 @@ export function MicroGridHub({
     const { cols, rows, cellW, cellH } = gridMetrics;
 
     const placed: PlacedNode[] = nodes.map((node) => {
-      const isOptionExpanded = node.kind === 'option' && workshopOpenId === node.id;
+      const isOptionExpanded = node.kind === 'option' && subHubOpenId === node.id;
       const isExpanded = isOptionExpanded || expandedIds.includes(node.id);
       const base = getShapeBaseSpan(node.shape);
       const w = isOptionExpanded
@@ -840,7 +1050,7 @@ export function MicroGridHub({
       return { node, col, row, w, h, isExpanded };
     });
 
-    if (expandedIds.length > 0 || workshopOpenId !== null) {
+    if (expandedIds.length > 0 || subHubOpenId !== null) {
       for (let pass = 0; pass < 10; pass++) {
         for (let i = 0; i < placed.length; i++) {
           const a = placed[i];
@@ -1024,7 +1234,7 @@ export function MicroGridHub({
     }));
 
     return { placedNodes: placed, fluidCubes: finalCubes };
-  }, [gridMetrics, expandedIds, customPositions, draggingId, nodes, workshopOpenId]);
+  }, [gridMetrics, expandedIds, customPositions, draggingId, nodes, subHubOpenId]);
 
   useEffect(() => {
     placedNodesRef.current = placedNodes;
@@ -1063,16 +1273,30 @@ export function MicroGridHub({
 
   const { cellW, cellH } = gridMetrics;
   const hasCustomPositions = Object.keys(customPositions).length > 0;
+  const activeAccent = ACCENT_PRESETS[hubSettings.accentColor];
+  const activeTriggerHint =
+    TRIGGER_MODE_OPTIONS.find((t) => t.id === hubSettings.subHubTrigger)?.hint ?? '';
 
   return (
-    <div className="relative w-full h-screen overflow-hidden bg-[#050506] text-neutral-100 p-1.5 sm:p-2 select-none">
-      <LavaBackground />
+    <div
+      style={activeAccent.hueRotate ? { filter: `hue-rotate(${activeAccent.hueRotate}deg)` } : undefined}
+      className="relative w-full h-screen overflow-hidden bg-[#050506] text-neutral-100 p-1.5 sm:p-2 select-none"
+    >
+      {hubSettings.lavaBackdrop && <LavaBackground />}
 
       {/* Settings Popover */}
       {settingsOpen && (
-        <div className="fixed bottom-14 right-4 z-50 w-60 rounded-2xl bg-[#0b0a0d]/95 backdrop-blur-xl border border-[#ff4d4d]/40 p-4 shadow-2xl space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="font-mono text-xs font-semibold text-white">Hub Settings</span>
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed bottom-14 right-4 z-50 w-80 sm:w-96 max-h-[78vh] overflow-y-auto rounded-2xl bg-[#0b0a0d]/95 backdrop-blur-xl border border-[#ff4d4d]/40 p-4 shadow-2xl space-y-4"
+        >
+          <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
+            <div>
+              <span className="font-mono text-xs font-semibold text-white">Hub Settings</span>
+              <p className="font-mono text-[10px] text-neutral-500">
+                {activeSubHub ? `${activeSubHub.title} Sub-Hub` : 'Main Hub'} · Saved locally
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => setSettingsOpen(false)}
@@ -1083,37 +1307,251 @@ export function MicroGridHub({
             </button>
           </div>
 
-          <div>
-            <p className="font-mono text-[10px] uppercase tracking-wider text-neutral-400 mb-1.5">
-              Carry Effect
+          {/* Section: Sub-Hub Navigation */}
+          <div className="space-y-2.5">
+            <p className="font-mono text-[10px] uppercase tracking-wider text-[#ff4d4d]">
+              Sub-Hub Buttons & Triggers
             </p>
-            <div className="flex items-center gap-1">
-              {DRAG_FX_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setDragFx(opt.id)}
-                  className={`flex-1 py-1 rounded-lg text-[11px] font-mono transition-colors ${
-                    dragFx === opt.id
-                      ? 'bg-[#ff4d4d] text-white font-semibold'
-                      : 'bg-neutral-900 text-neutral-400 hover:text-white'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+
+            <div>
+              <p className="font-mono text-[10px] text-neutral-400 mb-1">Trigger Mode</p>
+              <div className="grid grid-cols-2 gap-1">
+                {TRIGGER_MODE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => updateSetting('subHubTrigger', opt.id)}
+                    className={`py-1.5 px-2 rounded-lg text-[11px] font-mono transition-colors ${
+                      hubSettings.subHubTrigger === opt.id
+                        ? 'bg-[#ff4d4d] text-white font-semibold'
+                        : 'bg-neutral-900 text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <p className="font-mono text-[9px] text-neutral-500 mt-1">{activeTriggerHint}</p>
+            </div>
+
+            <div>
+              <p className="font-mono text-[10px] text-neutral-400 mb-1">Button Label</p>
+              <div className="grid grid-cols-4 gap-1">
+                {PORTAL_LABEL_OPTIONS.map((lbl) => (
+                  <button
+                    key={lbl}
+                    type="button"
+                    onClick={() => updateSetting('portalLabel', lbl)}
+                    className={`py-1 px-1 rounded-lg text-[10px] font-mono truncate transition-colors ${
+                      hubSettings.portalLabel === lbl
+                        ? 'bg-[#ff4d4d] text-white font-semibold'
+                        : 'bg-neutral-900 text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <p className="font-mono text-[10px] text-neutral-400 mb-1">Auto-Close Expanded Cards</p>
+              <div className="flex items-center gap-1">
+                {AUTO_CLOSE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => updateSetting('autoCloseMs', opt.value)}
+                    className={`flex-1 py-1 rounded-lg text-[10px] font-mono transition-colors ${
+                      hubSettings.autoCloseMs === opt.value
+                        ? 'bg-[#ff4d4d] text-white font-semibold'
+                        : 'bg-neutral-900 text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="flex items-center justify-between gap-2 py-1 cursor-pointer">
+              <span className="font-mono text-[11px] text-neutral-300">Show Quick Sub-Links</span>
+              <input
+                type="checkbox"
+                checked={hubSettings.showSubLinks}
+                onChange={(e) => updateSetting('showSubLinks', e.target.checked)}
+                className="accent-[#ff4d4d] w-3.5 h-3.5"
+              />
+            </label>
+          </div>
+
+          {/* Section: Grid & Interaction */}
+          <div className="space-y-2.5 border-t border-white/10 pt-3">
+            <p className="font-mono text-[10px] uppercase tracking-wider text-[#ff4d4d]">
+              Grid & Interaction
+            </p>
+
+            <div>
+              <p className="font-mono text-[10px] text-neutral-400 mb-1">Carry Effect</p>
+              <div className="flex items-center gap-1">
+                {DRAG_FX_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => updateSetting('dragFx', opt.id)}
+                    className={`flex-1 py-1 rounded-lg text-[11px] font-mono transition-colors ${
+                      dragFx === opt.id
+                        ? 'bg-[#ff4d4d] text-white font-semibold'
+                        : 'bg-neutral-900 text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <p className="font-mono text-[10px] text-neutral-400 mb-1">Grid Density</p>
+              <div className="flex items-center gap-1">
+                {DENSITY_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => updateSetting('gridDensity', opt.id)}
+                    className={`flex-1 py-1 rounded-lg text-[11px] font-mono transition-colors ${
+                      hubSettings.gridDensity === opt.id
+                        ? 'bg-[#ff4d4d] text-white font-semibold'
+                        : 'bg-neutral-900 text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 pt-0.5">
+              <label className="flex items-center justify-between gap-2 cursor-pointer">
+                <span className="font-mono text-[10px] text-neutral-300">Lock Positions</span>
+                <input
+                  type="checkbox"
+                  checked={hubSettings.lockLayout}
+                  onChange={(e) => updateSetting('lockLayout', e.target.checked)}
+                  className="accent-[#ff4d4d] w-3.5 h-3.5"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-2 cursor-pointer">
+                <span className="font-mono text-[10px] text-neutral-300">Hover Tooltips</span>
+                <input
+                  type="checkbox"
+                  checked={hubSettings.showTooltips}
+                  onChange={(e) => updateSetting('showTooltips', e.target.checked)}
+                  className="accent-[#ff4d4d] w-3.5 h-3.5"
+                />
+              </label>
             </div>
           </div>
 
-          {hasCustomPositions && (
+          {/* Section: Visuals & Clock */}
+          <div className="space-y-2.5 border-t border-white/10 pt-3">
+            <p className="font-mono text-[10px] uppercase tracking-wider text-[#ff4d4d]">
+              Visuals & Clock
+            </p>
+
+            <div>
+              <p className="font-mono text-[10px] text-neutral-400 mb-1">Accent Theme</p>
+              <div className="flex items-center gap-1.5">
+                {(Object.keys(ACCENT_PRESETS) as AccentPresetId[]).map((presetKey) => {
+                  const preset = ACCENT_PRESETS[presetKey];
+                  const isActive = hubSettings.accentColor === presetKey;
+                  return (
+                    <button
+                      key={presetKey}
+                      type="button"
+                      onClick={() => updateSetting('accentColor', presetKey)}
+                      title={preset.label}
+                      className={`flex-1 py-1 rounded-lg text-[10px] font-mono border transition-colors ${
+                        isActive
+                          ? 'bg-white/15 border-white text-white font-semibold'
+                          : 'bg-neutral-900 border-neutral-800 text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 pt-0.5">
+              <label className="flex items-center justify-between gap-2 cursor-pointer">
+                <span className="font-mono text-[10px] text-neutral-300">Cube Sway</span>
+                <input
+                  type="checkbox"
+                  checked={hubSettings.cubeSway}
+                  onChange={(e) => updateSetting('cubeSway', e.target.checked)}
+                  className="accent-[#ff4d4d] w-3.5 h-3.5"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-2 cursor-pointer">
+                <span className="font-mono text-[10px] text-neutral-300">Cube Shimmer</span>
+                <input
+                  type="checkbox"
+                  checked={hubSettings.cubeShimmer}
+                  onChange={(e) => updateSetting('cubeShimmer', e.target.checked)}
+                  className="accent-[#ff4d4d] w-3.5 h-3.5"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-2 cursor-pointer">
+                <span className="font-mono text-[10px] text-neutral-300">Lava Backdrop</span>
+                <input
+                  type="checkbox"
+                  checked={hubSettings.lavaBackdrop}
+                  onChange={(e) => updateSetting('lavaBackdrop', e.target.checked)}
+                  className="accent-[#ff4d4d] w-3.5 h-3.5"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-2 cursor-pointer">
+                <span className="font-mono text-[10px] text-neutral-300">24h Clock</span>
+                <input
+                  type="checkbox"
+                  checked={hubSettings.clock24h}
+                  onChange={(e) => updateSetting('clock24h', e.target.checked)}
+                  className="accent-[#ff4d4d] w-3.5 h-3.5"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-2 cursor-pointer">
+                <span className="font-mono text-[10px] text-neutral-300">Clock Seconds</span>
+                <input
+                  type="checkbox"
+                  checked={hubSettings.clockSeconds}
+                  onChange={(e) => updateSetting('clockSeconds', e.target.checked)}
+                  className="accent-[#ff4d4d] w-3.5 h-3.5"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Section: Reset Actions */}
+          <div className="flex items-center gap-2 border-t border-white/10 pt-3">
+            {hasCustomPositions && (
+              <button
+                type="button"
+                onClick={() => setCustomPositions({})}
+                className="flex-1 py-1.5 rounded-lg text-[10px] font-mono bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 transition-colors"
+              >
+                Reset Positions
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setCustomPositions({})}
-              className="w-full py-1.5 rounded-lg text-[11px] font-mono bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 transition-colors"
+              onClick={resetAllSettings}
+              className="flex-1 py-1.5 rounded-lg text-[10px] font-mono bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 transition-colors"
             >
-              Reset Piece Positions
+              Reset Settings
             </button>
-          )}
+          </div>
         </div>
       )}
 
@@ -1203,7 +1641,9 @@ export function MicroGridHub({
                   '--sway-delay': cube.swayDelay,
                 } as React.CSSProperties
               }
-              className="w-full h-full border rounded-[4px] animate-cube-sway bg-[#0d090b]/88 border-[#261418]/80"
+              className={`w-full h-full border rounded-[4px] bg-[#0d090b]/88 border-[#261418]/80 ${
+                hubSettings.cubeSway ? 'animate-cube-sway' : ''
+              }`}
             />
           </div>
         ))}
@@ -1262,7 +1702,7 @@ export function MicroGridHub({
                     : 'z-20 transition-[left,top,width,height] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'
                 }`}
               >
-                <div className="w-full h-full relative animate-cube-sway">
+                <div className={`w-full h-full relative ${hubSettings.cubeSway ? 'animate-cube-sway' : ''}`}>
                   <svg viewBox={`0 0 ${bw} ${bh}`} className="w-full h-full overflow-visible">
                     <defs>
                       <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
@@ -1273,9 +1713,20 @@ export function MicroGridHub({
                     <path
                       d={d}
                       onPointerDown={(e) => startDrag(e, node, col, row, w, h, false)}
-                      onClick={() => {
+                      onClick={(e) => {
                         if (justDraggedRef.current) return;
+                        if (hubSettings.subHubTrigger === 'instant' && node.route && onNavigate) {
+                          triggerCubeRipple(left, top, width, height);
+                          onNavigate(node.route, { x: e.clientX, y: e.clientY });
+                          return;
+                        }
                         openNode(node, col, row);
+                      }}
+                      onDoubleClick={(e) => {
+                        if (hubSettings.subHubTrigger === 'double-tap' && node.route && onNavigate) {
+                          triggerCubeRipple(left, top, width, height);
+                          onNavigate(node.route, { x: e.clientX, y: e.clientY });
+                        }
                       }}
                       className={`pointer-events-auto cursor-grab active:cursor-grabbing stroke-[#991b1b] transition-colors duration-200 ${
                         isDragging ? 'stroke-[#ff4d4d]' : 'group-hover:stroke-[#ff4d4d]'
@@ -1307,7 +1758,7 @@ export function MicroGridHub({
                     <span className="w-1.5 h-1.5 rounded-full bg-[#ff4d4d]" />
                   </div>
 
-                  {!isDragging && (
+                  {!isDragging && hubSettings.showTooltips && (
                     <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
                       {node.label}
                     </div>
@@ -1317,11 +1768,13 @@ export function MicroGridHub({
             );
           }
 
-          if (node.shape === '1x1') {
+          if (node.shape === '1x1' && (node.kind === 'settings' || node.kind === 'nav' || (node.kind === 'link' && node.url && !node.route))) {
             const innerCube = (
-              <div className="w-full h-full animate-cube-sway">
+              <div className={`w-full h-full ${hubSettings.cubeSway ? 'animate-cube-sway' : ''}`}>
                 <div
-                  className={`w-full h-full rounded-[4px] border overflow-hidden transition-colors duration-200 bg-gradient-to-br from-[#251013] via-[#140d10] to-[#0e0b0d] group-hover:from-[#361318] group-hover:to-[#160c0f] border-[#7f1d1d] shimmer-pulse group-hover:border-[#ff4d4d] flex items-center justify-center ${getDragLiftClasses(
+                  className={`w-full h-full rounded-[4px] border overflow-hidden transition-colors duration-200 bg-gradient-to-br from-[#251013] via-[#140d10] to-[#0e0b0d] group-hover:from-[#361318] group-hover:to-[#160c0f] border-[#7f1d1d] ${
+                    hubSettings.cubeShimmer ? 'shimmer-pulse' : ''
+                  } group-hover:border-[#ff4d4d] flex items-center justify-center ${getDragLiftClasses(
                     isDragging
                   )}`}
                 >
@@ -1376,7 +1829,7 @@ export function MicroGridHub({
                   }`}
                 >
                   {innerCube}
-                  {!isDragging && (
+                  {!isDragging && hubSettings.showTooltips && (
                     <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
                       {node.label}
                     </div>
@@ -1411,7 +1864,7 @@ export function MicroGridHub({
                 }`}
               >
                 {innerCube}
-                {!isDragging && (
+                {!isDragging && hubSettings.showTooltips && (
                   <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
                     {node.label}
                   </div>
@@ -1450,16 +1903,29 @@ export function MicroGridHub({
               onClick={(e) => {
                 if (justDraggedRef.current) return;
                 if (isOptionExpanded) return;
-                if (isOption && node.categoryId) {
+                if (isOption && node.categoryId && activeSubHub) {
                   triggerCubeRipple(left, top, width, height);
-                  setWorkshopOpenId(node.id);
-                  onNavigate?.(`#/workshop/${node.categoryId}`, { x: e.clientX, y: e.clientY });
+                  setSubHubOpenId(node.id);
+                  onNavigate?.(`#/${activeSubHub.id}/${node.categoryId}`, { x: e.clientX, y: e.clientY });
+                  return;
+                }
+                if (!isExpanded && hubSettings.subHubTrigger === 'instant' && node.route && onNavigate) {
+                  triggerCubeRipple(left, top, width, height);
+                  onNavigate(node.route, { x: e.clientX, y: e.clientY });
                   return;
                 }
                 if (isExpanded) {
                   closeNode(node, col, row);
                 } else {
                   openNode(node, col, row);
+                }
+              }}
+              onDoubleClick={(e) => {
+                if (justDraggedRef.current || isOptionExpanded) return;
+                if (hubSettings.subHubTrigger === 'double-tap' && node.route && onNavigate) {
+                  e.stopPropagation();
+                  triggerCubeRipple(left, top, width, height);
+                  onNavigate(node.route, { x: e.clientX, y: e.clientY });
                 }
               }}
               className={`group absolute contain-layout ${
@@ -1470,21 +1936,24 @@ export function MicroGridHub({
                     : 'z-20 cursor-grab transition-[left,top,width,height] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'
               }`}
             >
-              <div className={`w-full h-full ${isExpanded ? '' : 'animate-cube-sway'}`}>
+              <div className={`w-full h-full ${!isExpanded && hubSettings.cubeSway ? 'animate-cube-sway' : ''}`}>
                 <div
                   className={`w-full h-full rounded-[4px] border overflow-hidden transition-colors duration-200 ${getDragLiftClasses(
                     isDragging
                   )} ${
                     isExpanded
                       ? 'bg-gradient-to-br from-[#2a1014] via-[#150c0f] to-[#0b090b] border-[#ff4d4d] p-3 sm:p-4 flex flex-col justify-between shadow-[0_0_25px_rgba(255,77,77,0.18)]'
-                      : 'bg-gradient-to-br from-[#251013] via-[#140d10] to-[#0e0b0d] group-hover:from-[#361318] group-hover:to-[#160c0f] border-[#7f1d1d] shimmer-pulse group-hover:border-[#ff4d4d] flex items-center justify-center'
+                      : `bg-gradient-to-br from-[#251013] via-[#140d10] to-[#0e0b0d] group-hover:from-[#361318] group-hover:to-[#160c0f] border-[#7f1d1d] ${
+                          hubSettings.cubeShimmer ? 'shimmer-pulse' : ''
+                        } group-hover:border-[#ff4d4d] flex items-center justify-center`
                   }`}
                 >
-                  {isOptionExpanded && node.categoryId ? (
-                    <WorkshopStageContent
+                  {isOptionExpanded && node.categoryId && activeSubHub ? (
+                    <SubHubStageContent
+                      subHubId={activeSubHub.id}
                       categoryId={node.categoryId}
                       onNavigate={onNavigate}
-                      onClose={() => setWorkshopOpenId(null)}
+                      onClose={() => setSubHubOpenId(null)}
                     />
                   ) : !isExpanded ? (
                     <>
@@ -1517,24 +1986,19 @@ export function MicroGridHub({
                           </div>
                         </div>
 
-                        {node.route && onNavigate && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onNavigate(node.route!, { x: e.clientX, y: e.clientY });
-                            }}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-mono font-semibold bg-[#ff4d4d] text-white hover:opacity-90 transition-opacity shrink-0"
-                          >
-                            <span>Open</span>
-                            <ArrowUpRight className="w-3 h-3" />
-                          </button>
+                        {node.route && (
+                          <span className="px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/10 font-mono text-[9px] text-neutral-400 shrink-0">
+                            /{node.shortCode}
+                          </span>
                         )}
                       </div>
 
                       <div className="my-1.5 min-h-0 flex-1 flex items-center">
                         {node.kind === 'clock' ? (
-                          <LiveClockReadout />
+                          <LiveClockReadout
+                            hour12={!hubSettings.clock24h}
+                            showSeconds={hubSettings.clockSeconds}
+                          />
                         ) : (
                           <p className="text-[11px] sm:text-xs text-neutral-300 leading-snug line-clamp-2">
                             {node.description}
@@ -1542,37 +2006,79 @@ export function MicroGridHub({
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                        {node.subLinks?.map((sub) =>
-                          sub.route && onNavigate ? (
-                            <button
-                              key={sub.label}
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onNavigate(sub.route!, { x: e.clientX, y: e.clientY });
-                              }}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-mono bg-neutral-800 hover:bg-neutral-700 text-neutral-200 transition-colors"
-                            >
-                              <span>{sub.label}</span>
-                              <ArrowUpRight className="w-3 h-3 text-[#ff4d4d]" />
-                            </button>
-                          ) : (
-                            <a
-                              key={sub.label}
-                              href={sub.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={(e) => e.stopPropagation()}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-mono bg-neutral-800 hover:bg-neutral-700 text-neutral-200 transition-colors"
-                            >
-                              <span>{sub.label}</span>
-                              <ArrowUpRight className="w-3 h-3 text-[#ff4d4d]" />
-                            </a>
-                          )
+                      <div className="flex flex-col gap-1.5 shrink-0">
+                        {hubSettings.showSubLinks && node.subLinks && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {node.subLinks.map((sub) =>
+                              sub.route && onNavigate ? (
+                                <button
+                                  key={sub.label}
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onNavigate(sub.route!, { x: e.clientX, y: e.clientY });
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-mono bg-neutral-800/90 hover:bg-neutral-700 text-neutral-200 transition-colors"
+                                >
+                                  <span>{sub.label}</span>
+                                  <ArrowUpRight className="w-3 h-3 text-[#ff4d4d]" />
+                                </button>
+                              ) : (
+                                <a
+                                  key={sub.label}
+                                  href={sub.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-mono bg-neutral-800/90 hover:bg-neutral-700 text-neutral-200 transition-colors"
+                                >
+                                  <span>{sub.label}</span>
+                                  <ArrowUpRight className="w-3 h-3 text-[#ff4d4d]" />
+                                </a>
+                              )
+                            )}
+                          </div>
                         )}
 
-                        {node.url && !node.subLinks && (
+                        {node.route && onNavigate && (
+                          <div className="w-full">
+                            {hubSettings.subHubTrigger === 'hold' ? (
+                              <HoldToWarpButton
+                                label={hubSettings.portalLabel}
+                                shortCode={node.shortCode}
+                                onTrigger={(origin) => onNavigate(node.route!, origin)}
+                              />
+                            ) : hubSettings.subHubTrigger === 'double-tap' ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onNavigate(node.route!, { x: e.clientX, y: e.clientY });
+                                }}
+                                className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-[#ff4d4d]/20 border border-dashed border-[#ff4d4d]/45 text-[10px] font-mono text-neutral-200 transition-colors"
+                              >
+                                <span>Double-click tile to {hubSettings.portalLabel}</span>
+                                <ArrowUpRight className="w-3.5 h-3.5 text-[#ff4d4d]" />
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onNavigate(node.route!, { x: e.clientX, y: e.clientY });
+                                }}
+                                className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#ff4d4d]/15 hover:bg-[#ff4d4d] border border-[#ff4d4d]/50 text-white font-mono text-[11px] font-semibold transition-colors group/cta"
+                              >
+                                <span>
+                                  {hubSettings.portalLabel} · {node.label}
+                                </span>
+                                <ArrowUpRight className="w-3.5 h-3.5 text-[#ff4d4d] group-hover/cta:text-white transition-colors" />
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {node.url && !node.subLinks && !node.route && (
                           <a
                             href={node.url}
                             target="_blank"
@@ -1590,7 +2096,7 @@ export function MicroGridHub({
                 </div>
               </div>
 
-              {!isExpanded && !isDragging && (
+              {!isExpanded && !isDragging && hubSettings.showTooltips && (
                 <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold shadow-lg z-40">
                   {node.label}
                 </div>

@@ -8,28 +8,42 @@ import {
   type WipeSettings,
 } from './components/RippleTransitionOverlay';
 import { WipeLabView } from './components/WipeLabView';
-import type { WorkshopCategoryId } from './data/microGridData';
+import { SUB_HUBS, type SubHubId } from './data/microGridData';
+
+type AppView = 'main' | 'wipe-lab' | SubHubId;
 
 interface ParsedRoute {
-  view: 'main' | 'workshop' | 'wipe-lab';
-  workshopCategory: WorkshopCategoryId;
+  view: AppView;
+  subHubCategory: string;
 }
 
-const VALID_WORKSHOP_CATEGORIES: WorkshopCategoryId[] = ['art', 'wallpapers', 'games', 'mods'];
+const SUB_HUB_IDS = Object.keys(SUB_HUBS) as SubHubId[];
+
+function isSubHubId(value: string): value is SubHubId {
+  return SUB_HUB_IDS.includes(value as SubHubId);
+}
 
 function parseHashRoute(hash: string): ParsedRoute {
   const clean = hash.replace(/^#\/?/, '').toLowerCase();
-  if (clean.startsWith('wipe-lab')) {
-    return { view: 'wipe-lab', workshopCategory: 'art' };
+  if (!clean) {
+    return { view: 'main', subHubCategory: '' };
   }
-  if (clean.startsWith('workshop')) {
-    const parts = clean.split('/');
-    const maybeCat = parts[1] as WorkshopCategoryId | undefined;
-    const workshopCategory =
-      maybeCat && VALID_WORKSHOP_CATEGORIES.includes(maybeCat) ? maybeCat : 'art';
-    return { view: 'workshop', workshopCategory };
+  const parts = clean.split('/');
+  const head = parts[0];
+
+  if (head === 'wipe-lab') {
+    return { view: 'wipe-lab', subHubCategory: '' };
   }
-  return { view: 'main', workshopCategory: 'art' };
+
+  if (isSubHubId(head)) {
+    const config = SUB_HUBS[head];
+    const maybeCat = parts[1];
+    const subHubCategory =
+      maybeCat && maybeCat in config.categories ? maybeCat : config.defaultCategory;
+    return { view: head, subHubCategory };
+  }
+
+  return { view: 'main', subHubCategory: '' };
 }
 
 export default function App() {
@@ -103,24 +117,29 @@ export default function App() {
         />
       );
     }
+    if (target.view === 'main') {
+      return (
+        <MicroGridHub
+          key="main"
+          view="main"
+          expandedIds={mainExpandedIds}
+          onExpandedIdsChange={interactive ? setMainExpandedIds : undefined}
+          onNavigate={interactive ? handleNavigate : noop}
+        />
+      );
+    }
     return (
       <MicroGridHub
         key={target.view}
-        view={target.view}
-        workshopCategory={target.workshopCategory}
-        expandedIds={target.view === 'main' ? mainExpandedIds : []}
-        onExpandedIdsChange={
-          target.view === 'main' && interactive ? setMainExpandedIds : undefined
-        }
+        view="subhub"
+        subHubId={target.view}
+        subHubCategory={target.subHubCategory}
         onNavigate={interactive ? handleNavigate : noop}
       />
     );
   };
 
-  const persistentViews: ('main' | 'workshop')[] = ['main', 'workshop'];
-  const showWipeLab = route.view === 'wipe-lab' || prevRoute?.view === 'wipe-lab';
-
-  const getLayerState = (viewName: 'main' | 'workshop' | 'wipe-lab') => {
+  const getLayerState = (viewName: AppView) => {
     const isIncoming = route.view === viewName;
     const isOutgoing = Boolean(transition && prevRoute?.view === viewName);
     const isActive = isIncoming && !transition;
@@ -146,36 +165,36 @@ export default function App() {
     };
   };
 
+  const transientViews: ParsedRoute[] = [];
+  if (route.view !== 'main') {
+    transientViews.push(route);
+  }
+  if (transition && prevRoute && prevRoute.view !== 'main' && prevRoute.view !== route.view) {
+    transientViews.push(prevRoute);
+  }
+
   return (
     <div className="relative min-h-screen bg-[#050506] text-neutral-100 overflow-hidden">
-      {persistentViews.map((viewName) => {
-        const layer = getLayerState(viewName);
+      <div
+        key="main"
+        ref={route.view === 'main' ? revealRef : undefined}
+        className={getLayerState('main').className}
+      >
+        {renderView({ view: 'main', subHubCategory: '' }, getLayerState('main').isActive)}
+      </div>
+
+      {transientViews.map((target) => {
+        const layer = getLayerState(target.view);
         return (
           <div
-            key={viewName}
+            key={target.view}
             ref={layer.isIncoming ? revealRef : undefined}
             className={layer.className}
           >
-            {renderView(
-              {
-                view: viewName,
-                workshopCategory: route.workshopCategory,
-              },
-              layer.isActive
-            )}
+            {renderView(target, layer.isActive)}
           </div>
         );
       })}
-
-      {showWipeLab && (
-        <div
-          key="wipe-lab"
-          ref={route.view === 'wipe-lab' ? revealRef : undefined}
-          className={getLayerState('wipe-lab').className}
-        >
-          {renderView({ view: 'wipe-lab', workshopCategory: 'art' }, route.view === 'wipe-lab' && !transition)}
-        </div>
-      )}
 
       <RippleTransitionOverlay
         transition={transition}
