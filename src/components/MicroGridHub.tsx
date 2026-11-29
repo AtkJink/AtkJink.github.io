@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUpRight,
+  Check,
   Clock,
   Compass,
+  Copy,
   Cpu,
   Gamepad2,
   GripHorizontal,
@@ -362,7 +364,7 @@ function SubHubStageContent({
         <div className="rounded-lg border border-[#ff4d4d]/30 bg-gradient-to-br from-[#1b0d10] via-[#110b0d] to-[#0a090b] p-3 shrink-0">
           <div className="flex items-center justify-between gap-2 mb-1">
             <span className="font-mono text-[10px] uppercase tracking-wider text-[#ff4d4d]">
-              {activeItem.tag} · {activeItem.meta}
+              {activeItem.tag} Â· {activeItem.meta}
             </span>
             <div className="flex items-center gap-2">
               {activeItem.aspect && (
@@ -424,6 +426,543 @@ function SubHubStageContent({
       </div>
     </div>
   );
+}
+
+const YOUTUBE_VIDEOS = [
+  {
+    id: 'yt-1',
+    channel: 'Main',
+    title: 'Channel Trailer / Featured Edit',
+    duration: '04:18',
+    meta: 'Placeholder Â· 4K60',
+    summary: 'Flagship showcase edit highlighting recent projects, games, and visual experiments.',
+    url: 'https://youtube.com',
+  },
+  {
+    id: 'yt-2',
+    channel: 'Main',
+    title: 'Micro-Grid Hub Devlog #01',
+    duration: '12:40',
+    meta: 'Placeholder Â· Devlog',
+    summary: 'Building the interactive cube grid, ripple wipe transitions, and custom sub-hubs.',
+    url: 'https://youtube.com',
+  },
+  {
+    id: 'yt-3',
+    channel: 'VODs',
+    title: 'Late-Night Coding & Shader Stream',
+    duration: '2:15:09',
+    meta: 'Placeholder Â· VOD',
+    summary: 'Full unedited stream replay tweaking layouts, colors, and transitions.',
+    url: 'https://youtube.com',
+  },
+  {
+    id: 'yt-4',
+    channel: 'VODs',
+    title: 'Co-Op & Rhythm Game Session',
+    duration: '1:48:32',
+    meta: 'Placeholder Â· VOD',
+    summary: 'Full multiplayer highlights and osu! warm-up maps.',
+    url: 'https://youtube.com',
+  },
+];
+
+function SubHubPanelContent({
+  panelId,
+  ytSelectedId,
+  onSelectYt,
+  onNavigate,
+}: {
+  panelId: string;
+  ytSelectedId: string;
+  onSelectYt: (id: string) => void;
+  onNavigate?: (route: string, origin?: { x: number; y: number }) => void;
+}) {
+  const [ytFilter, setYtFilter] = useState<'All' | 'Main' | 'VODs'>('All');
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const handleCopy = (key: string, text: string) => {
+    navigator.clipboard?.writeText(text).catch(() => {});
+    setCopiedKey(key);
+    window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1600);
+  };
+
+  // --- GAMING COMMAND CONSOLE PANELS ---
+  if (panelId === 'gaming-banner') {
+    return (
+      <div className="flex items-center justify-between gap-3 h-full">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-lg bg-[#ff4d4d]/15 border border-[#ff4d4d]/40 flex items-center justify-center shrink-0">
+            <Gamepad2 className="w-4 h-4 text-[#ff4d4d]" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+              <h2 className="font-display text-sm sm:text-base font-bold text-white truncate">
+                Gaming Command Console
+              </h2>
+            </div>
+            <p className="font-mono text-[10px] text-neutral-400 truncate">
+              AtkJink Â· PC / Rhythm / Co-Op Â· Modular Telemetry Grid
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <a
+            href="https://store.steampowered.com"
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-mono bg-white/[0.06] hover:bg-[#ff4d4d] text-neutral-200 hover:text-white border border-white/10 transition-colors"
+          >
+            <span>Steam</span>
+            <ArrowUpRight className="w-3 h-3" />
+          </a>
+          <a
+            href="https://osu.ppy.sh"
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-mono bg-white/[0.06] hover:bg-[#ff4d4d] text-neutral-200 hover:text-white border border-white/10 transition-colors"
+          >
+            <span>osu!</span>
+            <ArrowUpRight className="w-3 h-3" />
+          </a>
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onNavigate('#/', { x: e.clientX, y: e.clientY });
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-mono bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 hover:border-[#ff4d4d] text-neutral-200 transition-colors"
+            >
+              <ArrowLeft className="w-3 h-3 text-[#ff4d4d]" />
+              <span>Hub</span>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (panelId === 'gaming-steam') {
+    const games = [
+      { title: 'Indie Roguelike Slot', status: 'Playing', hours: '142h' },
+      { title: 'Co-Op FPS / Tactical', status: 'Squad', hours: '310h' },
+      { title: '100% Campaign Clear', status: 'Perfected', hours: '68h' },
+    ];
+    return (
+      <div className="flex flex-col justify-between h-full gap-2">
+        <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+          <div>
+            <span className="font-mono text-[9px] uppercase tracking-wider text-[#ff4d4d]">PC Â· Library</span>
+            <h3 className="font-display text-sm font-bold text-white">Steam Profile</h3>
+          </div>
+          <a
+            href="https://store.steampowered.com"
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold hover:opacity-90"
+          >
+            <span>Open</span>
+            <ArrowUpRight className="w-3 h-3" />
+          </a>
+        </div>
+        <div className="grid grid-cols-3 gap-1.5 text-center">
+          <div className="rounded-md bg-white/[0.04] border border-white/10 py-1.5">
+            <p className="font-mono text-xs font-bold text-white">--</p>
+            <p className="font-mono text-[9px] text-neutral-500">Level</p>
+          </div>
+          <div className="rounded-md bg-white/[0.04] border border-white/10 py-1.5">
+            <p className="font-mono text-xs font-bold text-white">3</p>
+            <p className="font-mono text-[9px] text-neutral-500">Rotation</p>
+          </div>
+          <div className="rounded-md bg-white/[0.04] border border-white/10 py-1.5">
+            <p className="font-mono text-xs font-bold text-[#ff4d4d]">100%</p>
+            <p className="font-mono text-[9px] text-neutral-500">Ribbons</p>
+          </div>
+        </div>
+        <div className="space-y-1 overflow-y-auto min-h-0 flex-1">
+          {games.map((g) => (
+            <div
+              key={g.title}
+              className="flex items-center justify-between gap-2 rounded-md bg-white/[0.03] border border-white/5 px-2.5 py-1.5"
+            >
+              <span className="font-mono text-[10px] text-neutral-200 truncate">{g.title}</span>
+              <span className="font-mono text-[9px] text-[#ff4d4d] shrink-0">
+                {g.status} Â· {g.hours}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (panelId === 'gaming-osu') {
+    const metrics = [
+      { label: 'Accuracy', value: '98.4%', pct: 98 },
+      { label: 'Consistency', value: '6â˜…â€“7â˜…', pct: 82 },
+    ];
+    return (
+      <div className="flex flex-col justify-between h-full gap-2">
+        <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+          <div>
+            <span className="font-mono text-[9px] uppercase tracking-wider text-[#ff4d4d]">Rhythm Â· Std</span>
+            <h3 className="font-display text-sm font-bold text-white">osu! Telemetry</h3>
+          </div>
+          <a
+            href="https://osu.ppy.sh"
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold hover:opacity-90"
+          >
+            <span>Open</span>
+            <ArrowUpRight className="w-3 h-3" />
+          </a>
+        </div>
+        <div className="space-y-2">
+          {metrics.map((m) => (
+            <div key={m.label}>
+              <div className="flex justify-between font-mono text-[10px] mb-1">
+                <span className="text-neutral-400">{m.label}</span>
+                <span className="text-white font-semibold">{m.value}</span>
+              </div>
+              <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                <div style={{ width: `${m.pct}%` }} className="h-full rounded-full bg-[#ff4d4d]" />
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="rounded-md bg-white/[0.03] border border-white/10 p-2 flex items-center justify-between">
+          <span className="font-mono text-[10px] text-neutral-300">Active Skin: Coral Minimal</span>
+          <span className="font-mono text-[9px] text-[#ff4d4d]">Tablet</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (panelId === 'gaming-loadout') {
+    const specs = [
+      { k: 'Mouse', v: 'Wireless Â· 800 DPI' },
+      { k: 'Board', v: 'Custom Mechanical' },
+      { k: 'Display', v: '240Hz Primary' },
+      { k: 'Audio', v: 'IEMs + Mic Chain' },
+    ];
+    return (
+      <div className="flex flex-col justify-between h-full gap-2">
+        <div className="flex items-center justify-between">
+          <h3 className="font-display text-xs font-bold text-white">Setup & Peripherals</h3>
+          <span className="font-mono text-[9px] text-[#ff4d4d]">DESK RIG</span>
+        </div>
+        <div className="grid grid-cols-2 gap-1.5 flex-1 min-h-0">
+          {specs.map((s) => (
+            <div key={s.k} className="rounded-md bg-white/[0.04] border border-white/10 p-2 flex flex-col justify-center">
+              <span className="font-mono text-[9px] text-neutral-500">{s.k}</span>
+              <span className="font-mono text-[10px] text-neutral-200 truncate">{s.v}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (panelId === 'gaming-clips') {
+    const clips = [
+      { title: 'Clutch Highlight #01', tag: '1080p60', len: '0:34' },
+      { title: 'PB / Boss Clear Run', tag: 'Archive', len: '2:18' },
+    ];
+    return (
+      <div className="flex flex-col justify-between h-full gap-2">
+        <div className="flex items-center justify-between">
+          <h3 className="font-display text-xs font-bold text-white">Clips & Runs</h3>
+          <span className="font-mono text-[9px] text-[#ff4d4d]">SAVED</span>
+        </div>
+        <div className="space-y-1.5 flex-1 min-h-0">
+          {clips.map((c) => (
+            <div
+              key={c.title}
+              className="flex items-center justify-between gap-2 rounded-md bg-white/[0.04] border border-white/10 px-2.5 py-2"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Play className="w-3 h-3 text-[#ff4d4d] shrink-0" />
+                <span className="font-mono text-[10px] text-neutral-200 truncate">{c.title}</span>
+              </div>
+              <span className="font-mono text-[9px] text-neutral-400 shrink-0">
+                {c.tag} Â· {c.len}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  // --- YOUTUBE STUDIO MONITOR PANELS ---
+  if (panelId === 'youtube-player') {
+    const activeVideo = YOUTUBE_VIDEOS.find((v) => v.id === ytSelectedId) ?? YOUTUBE_VIDEOS[0];
+    return (
+      <div className="flex flex-col h-full gap-2.5">
+        <div className="flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#ff4d4d]/20 border border-[#ff4d4d]/50 font-mono text-[9px] font-semibold text-[#ff4d4d]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#ff4d4d] animate-pulse" />
+              {activeVideo.channel.toUpperCase()}
+            </span>
+            <h2 className="font-display text-sm sm:text-base font-bold text-white truncate">
+              {activeVideo.title}
+            </h2>
+          </div>
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onNavigate('#/', { x: e.clientX, y: e.clientY });
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-mono bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 hover:border-[#ff4d4d] text-neutral-200 shrink-0"
+            >
+              <ArrowLeft className="w-3 h-3 text-[#ff4d4d]" />
+              <span>Hub</span>
+            </button>
+          )}
+        </div>
+
+        {/* Widescreen 16:9-style Monitor Stage */}
+        <div className="relative flex-1 min-h-0 rounded-lg border border-[#ff4d4d]/35 bg-gradient-to-br from-[#1d0c10] via-[#0c090b] to-[#060507] flex flex-col items-center justify-center p-4 text-center overflow-hidden">
+          <div className="w-12 h-12 rounded-full bg-[#ff4d4d]/20 border border-[#ff4d4d] flex items-center justify-center mb-2 shadow-[0_0_24px_rgba(255,77,77,0.28)]">
+            <Play className="w-5 h-5 text-[#ff4d4d] ml-0.5" />
+          </div>
+          <p className="font-mono text-xs font-semibold text-white max-w-md">{activeVideo.title}</p>
+          <p className="text-[11px] text-neutral-400 mt-1 max-w-md line-clamp-2">{activeVideo.summary}</p>
+          <span className="mt-2 px-2 py-0.5 rounded bg-black/50 border border-white/10 font-mono text-[10px] text-neutral-300">
+            {activeVideo.meta} Â· {activeVideo.duration}
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 shrink-0">
+          <span className="font-mono text-[10px] text-neutral-500">
+            Select a video from the Upload Queue â†’
+          </span>
+          <a
+            href={activeVideo.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold hover:opacity-90"
+          >
+            <span>Watch on YouTube</span>
+            <ArrowUpRight className="w-3 h-3" />
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  if (panelId === 'youtube-queue') {
+    const filtered = YOUTUBE_VIDEOS.filter((v) => ytFilter === 'All' || v.channel === ytFilter);
+    return (
+      <div className="flex flex-col h-full gap-2.5">
+        <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2 shrink-0">
+          <h3 className="font-display text-sm font-bold text-white">Upload Queue</h3>
+          <div className="flex items-center gap-1">
+            {(['All', 'Main', 'VODs'] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setYtFilter(tab);
+                }}
+                className={`px-2 py-0.5 rounded text-[10px] font-mono transition-colors ${
+                  ytFilter === tab
+                    ? 'bg-[#ff4d4d] text-white font-semibold'
+                    : 'bg-neutral-900 text-neutral-400 hover:text-white'
+                }`}
+              >
+                {tab}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="space-y-1.5 overflow-y-auto min-h-0 flex-1 pr-0.5">
+          {filtered.map((vid) => {
+            const isSel = vid.id === ytSelectedId;
+            return (
+              <button
+                key={vid.id}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectYt(vid.id);
+                }}
+                className={`w-full text-left rounded-lg border p-2.5 transition-colors ${
+                  isSel
+                    ? 'border-[#ff4d4d] bg-[#2a1014]/85'
+                    : 'border-white/10 bg-white/[0.03] hover:border-[#ff4d4d]/50'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] font-semibold text-white truncate">
+                    {vid.title}
+                  </span>
+                  <span className="font-mono text-[9px] text-[#ff4d4d] shrink-0">{vid.duration}</span>
+                </div>
+                <p className="text-[10px] text-neutral-400 line-clamp-1 mt-0.5">{vid.summary}</p>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  if (panelId === 'youtube-dock') {
+    return (
+      <div className="flex items-center justify-between gap-3 h-full">
+        <div>
+          <p className="font-mono text-[10px] uppercase tracking-wider text-[#ff4d4d]">Channels</p>
+          <p className="font-display text-xs sm:text-sm font-bold text-white">
+            Main Uploads & Full Stream VODs
+          </p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <a
+            href="https://youtube.com"
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#ff4d4d] text-white font-mono text-[10px] font-semibold hover:opacity-90"
+          >
+            <span>Main Channel</span>
+            <ArrowUpRight className="w-3 h-3" />
+          </a>
+          <a
+            href="https://youtube.com"
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-neutral-200 font-mono text-[10px]"
+          >
+            <span>VOD Archive</span>
+            <ArrowUpRight className="w-3 h-3 text-[#ff4d4d]" />
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  // --- SOCIALS CONNECT DECK PANELS ---
+  if (panelId === 'socials-bio') {
+    return (
+      <div className="flex items-center justify-between gap-3 h-full">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-emerald-400" />
+            <h2 className="font-display text-sm sm:text-base font-bold text-white truncate">
+              Socials & Direct Connect
+            </h2>
+          </div>
+          <p className="font-mono text-[10px] text-neutral-400 truncate mt-0.5">
+            Copy a handle or launch any platform card below
+          </p>
+        </div>
+        {onNavigate && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onNavigate('#/', { x: e.clientX, y: e.clientY });
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-mono bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 hover:border-[#ff4d4d] text-neutral-200 shrink-0"
+          >
+            <ArrowLeft className="w-3 h-3 text-[#ff4d4d]" />
+            <span>Hub</span>
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  const socialCards: Record<
+    string,
+    { title: string; tag: string; handle: string; desc: string; url: string; cta: string }
+  > = {
+    'socials-discord': {
+      title: 'Discord',
+      tag: 'Chat & Server',
+      handle: '@atkjink',
+      desc: 'Best place for quick chats, dev updates, or hopping into voice.',
+      url: 'https://discord.com',
+      cta: 'Open Discord',
+    },
+    'socials-github': {
+      title: 'GitHub',
+      tag: 'Code & Repos',
+      handle: 'github.com/AtkJink',
+      desc: 'Source code for this hub, experiments, and open-source tools.',
+      url: 'https://github.com/AtkJink',
+      cta: 'Open GitHub',
+    },
+    'socials-twitch': {
+      title: 'Twitch',
+      tag: 'Livestreams',
+      handle: 'twitch.tv/atkjink',
+      desc: 'Weekend & late-night gaming, art, and coding streams.',
+      url: 'https://twitch.tv',
+      cta: 'Open Twitch',
+    },
+    'socials-email': {
+      title: 'Direct Email',
+      tag: 'Inquiries',
+      handle: 'hello@example.com',
+      desc: 'Reach out directly for collaborations or longer messages.',
+      url: 'mailto:hello@example.com',
+      cta: 'Send Email',
+    },
+  };
+
+  const card = socialCards[panelId];
+  if (card) {
+    const isCopied = copiedKey === panelId;
+    return (
+      <div className="flex flex-col justify-between h-full gap-2">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <span className="font-mono text-[9px] uppercase tracking-wider text-[#ff4d4d]">{card.tag}</span>
+            <h3 className="font-display text-sm font-bold text-white">{card.title}</h3>
+          </div>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleCopy(panelId, card.handle);
+            }}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 font-mono text-[10px] text-neutral-200 transition-colors"
+          >
+            {isCopied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3 text-[#ff4d4d]" />}
+            <span>{isCopied ? 'Copied!' : card.handle}</span>
+          </button>
+        </div>
+        <p className="text-[11px] text-neutral-300 leading-snug line-clamp-2">{card.desc}</p>
+        <a
+          href={card.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          className="w-full flex items-center justify-between px-3 py-1.5 rounded-lg bg-[#ff4d4d]/15 hover:bg-[#ff4d4d] border border-[#ff4d4d]/50 text-white font-mono text-[10px] font-semibold transition-colors"
+        >
+          <span>{card.cta}</span>
+          <ArrowUpRight className="w-3.5 h-3.5" />
+        </a>
+      </div>
+    );
+  }
+
+  return null;
 }
 
 /** Non-patterned hash in [0, 1) so random cube sizes never form repeating stripes */
@@ -552,6 +1091,7 @@ export function MicroGridHub({
       ? findOptionIdForCategory(activeSubHub.nodes, subHubCategory ?? activeSubHub.defaultCategory)
       : null
   );
+  const [ytSelectedId, setYtSelectedId] = useState<string>(YOUTUBE_VIDEOS[0].id);
   const [hubSettings, setHubSettings] = useState<HubSettings>(() => loadHubSettings());
   const dragFx = hubSettings.dragFx;
   const updateSetting = useCallback(<K extends keyof HubSettings>(key: K, value: HubSettings[K]) => {
@@ -1019,7 +1559,8 @@ export function MicroGridHub({
 
     const placed: PlacedNode[] = nodes.map((node) => {
       const isOptionExpanded = node.kind === 'option' && subHubOpenId === node.id;
-      const isExpanded = isOptionExpanded || expandedIds.includes(node.id);
+      const isPanel = node.kind === 'panel';
+      const isExpanded = isPanel || isOptionExpanded || expandedIds.includes(node.id);
       const base = getShapeBaseSpan(node.shape);
       const w = isOptionExpanded
         ? Math.max(4, Math.min(node.expandCols, cols - 4))
@@ -1038,19 +1579,23 @@ export function MicroGridHub({
         ? saved.col
         : isOptionExpanded
           ? Math.round((cols - w) / 2)
-          : Math.round(node.rx * (cols - base.w));
+          : isPanel
+            ? Math.round(node.rx * Math.max(0, cols - w))
+            : Math.round(node.rx * (cols - base.w));
       const anchorR = saved
         ? saved.row
         : isOptionExpanded
           ? Math.round((rows - h) / 2)
-          : Math.round(node.ry * (rows - base.h));
+          : isPanel
+            ? Math.round(node.ry * Math.max(0, rows - h))
+            : Math.round(node.ry * (rows - base.h));
       const col = Math.max(0, Math.min(cols - w, anchorC));
       const row = Math.max(0, Math.min(rows - h, anchorR));
 
       return { node, col, row, w, h, isExpanded };
     });
 
-    if (expandedIds.length > 0 || subHubOpenId !== null) {
+    if (expandedIds.length > 0 || subHubOpenId !== null || nodes.some((n) => n.kind === 'panel')) {
       for (let pass = 0; pass < 10; pass++) {
         for (let i = 0; i < placed.length; i++) {
           const a = placed[i];
@@ -1294,7 +1839,7 @@ export function MicroGridHub({
             <div>
               <span className="font-mono text-xs font-semibold text-white">Hub Settings</span>
               <p className="font-mono text-[10px] text-neutral-500">
-                {activeSubHub ? `${activeSubHub.title} Sub-Hub` : 'Main Hub'} · Saved locally
+                {activeSubHub ? `${activeSubHub.title} Sub-Hub` : 'Main Hub'} Â· Saved locally
               </p>
             </div>
             <button
@@ -1874,6 +2419,7 @@ export function MicroGridHub({
           }
 
           const isOption = node.kind === 'option';
+          const isPanel = node.kind === 'panel';
           const isOptionExpanded = isOption && isExpanded;
 
           return (
@@ -1895,14 +2441,14 @@ export function MicroGridHub({
               }
               onPointerDown={(e) => startDrag(e, node, col, row, w, h, isExpanded)}
               onMouseEnter={() => {
-                if (isExpanded && !isOptionExpanded) clearAutoClose(node.id);
+                if (isExpanded && !isOptionExpanded && !isPanel) clearAutoClose(node.id);
               }}
               onMouseLeave={() => {
-                if (isExpanded && !isOptionExpanded) scheduleAutoClose(node, col, row);
+                if (isExpanded && !isOptionExpanded && !isPanel) scheduleAutoClose(node, col, row);
               }}
               onClick={(e) => {
                 if (justDraggedRef.current) return;
-                if (isOptionExpanded) return;
+                if (isOptionExpanded || isPanel) return;
                 if (isOption && node.categoryId && activeSubHub) {
                   triggerCubeRipple(left, top, width, height);
                   setSubHubOpenId(node.id);
@@ -1948,7 +2494,14 @@ export function MicroGridHub({
                         } group-hover:border-[#ff4d4d] flex items-center justify-center`
                   }`}
                 >
-                  {isOptionExpanded && node.categoryId && activeSubHub ? (
+                  {isPanel && node.panelId ? (
+                    <SubHubPanelContent
+                      panelId={node.panelId}
+                      ytSelectedId={ytSelectedId}
+                      onSelectYt={setYtSelectedId}
+                      onNavigate={onNavigate}
+                    />
+                  ) : isOptionExpanded && node.categoryId && activeSubHub ? (
                     <SubHubStageContent
                       subHubId={activeSubHub.id}
                       categoryId={node.categoryId}
@@ -2070,7 +2623,7 @@ export function MicroGridHub({
                                 className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#ff4d4d]/15 hover:bg-[#ff4d4d] border border-[#ff4d4d]/50 text-white font-mono text-[11px] font-semibold transition-colors group/cta"
                               >
                                 <span>
-                                  {hubSettings.portalLabel} · {node.label}
+                                  {hubSettings.portalLabel} Â· {node.label}
                                 </span>
                                 <ArrowUpRight className="w-3.5 h-3.5 text-[#ff4d4d] group-hover/cta:text-white transition-colors" />
                               </button>
