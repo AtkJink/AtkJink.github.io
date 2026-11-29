@@ -42,6 +42,14 @@ const RIPPLE_SPEED = 0.65;
 const GAP = 5;
 const AUTO_CLOSE_MS = 5000;
 
+function getInitialBoxSize() {
+  if (typeof window === 'undefined') return { width: 1200, height: 720 };
+  const pad = window.innerWidth < 640 ? 12 : 16;
+  return {
+    width: Math.max(320, window.innerWidth - pad),
+    height: Math.max(320, window.innerHeight - pad),
+  };
+}
 function getPositionsStorageKey(view: 'main' | 'workshop'): string {
   return view === 'workshop' ? 'atkjink_workshop_positions' : 'atkjink_hub_positions';
 }
@@ -335,7 +343,7 @@ export function MicroGridHub({
   const justDraggedRef = useRef<boolean>(false);
   const placedNodesRef = useRef<PlacedNode[]>([]);
 
-  const [boxSize, setBoxSize] = useState({ width: 1200, height: 720 });
+  const [boxSize, setBoxSize] = useState(getInitialBoxSize);
   const [internalExpandedIds, setInternalExpandedIds] = useState<string[]>([]);
   const expandedIds = controlledExpandedIds ?? internalExpandedIds;
   const setExpandedIds = useCallback(

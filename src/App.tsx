@@ -105,6 +105,7 @@ export default function App() {
     }
     return (
       <MicroGridHub
+        key={target.view}
         view={target.view}
         workshopCategory={target.workshopCategory}
         expandedIds={target.view === 'main' ? mainExpandedIds : []}

@@ -111,7 +111,14 @@ export function WipeLabView({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const revealRef = useRef<HTMLDivElement | null>(null);
 
-  const [boxSize, setBoxSize] = useState({ width: 1200, height: 720 });
+  const [boxSize, setBoxSize] = useState(() => {
+    if (typeof window === 'undefined') return { width: 1200, height: 720 };
+    const pad = window.innerWidth < 640 ? 12 : 16;
+    return {
+      width: Math.max(320, window.innerWidth - pad),
+      height: Math.max(320, window.innerHeight - pad),
+    };
+  });
   const [activeWindow, setActiveWindow] = useState<LabWindowId>('A');
   const [prevWindow, setPrevWindow] = useState<LabWindowId | null>(null);
   const [labTransition, setLabTransition] = useState<RippleTransitionState | null>(null);
