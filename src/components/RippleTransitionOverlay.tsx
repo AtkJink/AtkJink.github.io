@@ -87,8 +87,10 @@ export function RippleTransitionOverlay({
   useEffect(() => {
     if (typeof progress === 'number') {
       progressRef.current = progress;
+    } else if (transition) {
+      progressRef.current = 0;
     }
-  }, [progress]);
+  }, [progress, transition]);
 
   const layout = useMemo(() => {
     if (!transition) return null;

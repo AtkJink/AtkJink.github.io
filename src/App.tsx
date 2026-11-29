@@ -37,6 +37,7 @@ export default function App() {
   const [prevRoute, setPrevRoute] = useState<ParsedRoute | null>(null);
   const [transition, setTransition] = useState<RippleTransitionState | null>(null);
   const [wipeSettings, setWipeSettings] = useState<WipeSettings>(() => loadWipeSettings());
+  const [mainExpandedIds, setMainExpandedIds] = useState<string[]>([]);
   const revealRef = useRef<HTMLDivElement | null>(null);
   const ignoreNextHashChangeRef = useRef(false);
 
@@ -106,6 +107,10 @@ export default function App() {
       <MicroGridHub
         view={target.view}
         workshopCategory={target.workshopCategory}
+        expandedIds={target.view === 'main' ? mainExpandedIds : []}
+        onExpandedIdsChange={
+          target.view === 'main' && interactive ? setMainExpandedIds : undefined
+        }
         onNavigate={interactive ? handleNavigate : noop}
       />
     );

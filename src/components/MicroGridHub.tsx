@@ -302,12 +302,16 @@ interface DragSession {
 export interface MicroGridHubProps {
   view?: 'main' | 'workshop';
   workshopCategory?: WorkshopCategoryId;
+  expandedIds?: string[];
+  onExpandedIdsChange?: (next: string[] | ((prev: string[]) => string[])) => void;
   onNavigate?: (route: string, origin?: { x: number; y: number }) => void;
 }
 
 export function MicroGridHub({
   view = 'main',
   workshopCategory = 'art',
+  expandedIds: controlledExpandedIds,
+  onExpandedIdsChange,
   onNavigate,
 }: MicroGridHubProps) {
   const nodes = view === 'workshop' ? WORKSHOP_NODES : MICRO_NODES;
@@ -332,7 +336,18 @@ export function MicroGridHub({
   const placedNodesRef = useRef<PlacedNode[]>([]);
 
   const [boxSize, setBoxSize] = useState({ width: 1200, height: 720 });
-  const [expandedIds, setExpandedIds] = useState<string[]>([]);
+  const [internalExpandedIds, setInternalExpandedIds] = useState<string[]>([]);
+  const expandedIds = controlledExpandedIds ?? internalExpandedIds;
+  const setExpandedIds = useCallback(
+    (next: string[] | ((prev: string[]) => string[])) => {
+      if (onExpandedIdsChange) {
+        onExpandedIdsChange(next);
+      } else {
+        setInternalExpandedIds(next);
+      }
+    },
+    [onExpandedIdsChange]
+  );
   const [workshopOpenId, setWorkshopOpenId] = useState<string | null>(() =>
     view === 'workshop' ? `ws-${workshopCategory}` : null
   );
@@ -346,7 +361,6 @@ export function MicroGridHub({
 
   useEffect(() => {
     setCustomPositions(readStoredPositions(storageKey));
-    setExpandedIds([]);
     setSettingsOpen(false);
     autoCloseTimersRef.current.forEach((t) => window.clearTimeout(t));
     autoCloseTimersRef.current.clear();
