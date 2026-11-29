@@ -117,17 +117,27 @@ export default function App() {
     );
   };
 
+  const layers =
+    transition && prevRoute
+      ? [
+          { target: prevRoute, isOutgoing: true },
+          { target: route, isOutgoing: false },
+        ]
+      : [{ target: route, isOutgoing: false }];
+
   return (
     <div className="relative min-h-screen bg-[#050506] text-neutral-100 overflow-hidden">
-      {transition && prevRoute && (
-        <div className="fixed inset-0 z-0 pointer-events-none">
-          {renderView(prevRoute, false)}
+      {layers.map(({ target, isOutgoing }) => (
+        <div
+          key={target.view}
+          ref={isOutgoing ? undefined : revealRef}
+          className={
+            isOutgoing ? 'fixed inset-0 z-0 pointer-events-none' : 'fixed inset-0 z-10'
+          }
+        >
+          {renderView(target, !isOutgoing && !transition)}
         </div>
-      )}
-
-      <div ref={revealRef} className="relative z-10 min-h-screen">
-        {renderView(route, !transition)}
-      </div>
+      ))}
 
       <RippleTransitionOverlay
         transition={transition}
