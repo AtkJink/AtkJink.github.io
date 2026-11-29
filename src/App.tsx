@@ -117,27 +117,65 @@ export default function App() {
     );
   };
 
-  const layers =
-    transition && prevRoute
-      ? [
-          { target: prevRoute, isOutgoing: true },
-          { target: route, isOutgoing: false },
-        ]
-      : [{ target: route, isOutgoing: false }];
+  const persistentViews: ('main' | 'workshop')[] = ['main', 'workshop'];
+  const showWipeLab = route.view === 'wipe-lab' || prevRoute?.view === 'wipe-lab';
+
+  const getLayerState = (viewName: 'main' | 'workshop' | 'wipe-lab') => {
+    const isIncoming = route.view === viewName;
+    const isOutgoing = Boolean(transition && prevRoute?.view === viewName);
+    const isActive = isIncoming && !transition;
+
+    if (isIncoming) {
+      return {
+        isIncoming: true,
+        isActive,
+        className: 'fixed inset-0 z-10',
+      };
+    }
+    if (isOutgoing) {
+      return {
+        isIncoming: false,
+        isActive: false,
+        className: 'fixed inset-0 z-0 pointer-events-none',
+      };
+    }
+    return {
+      isIncoming: false,
+      isActive: false,
+      className: 'fixed inset-0 -z-10 invisible pointer-events-none',
+    };
+  };
 
   return (
     <div className="relative min-h-screen bg-[#050506] text-neutral-100 overflow-hidden">
-      {layers.map(({ target, isOutgoing }) => (
+      {persistentViews.map((viewName) => {
+        const layer = getLayerState(viewName);
+        return (
+          <div
+            key={viewName}
+            ref={layer.isIncoming ? revealRef : undefined}
+            className={layer.className}
+          >
+            {renderView(
+              {
+                view: viewName,
+                workshopCategory: route.workshopCategory,
+              },
+              layer.isActive
+            )}
+          </div>
+        );
+      })}
+
+      {showWipeLab && (
         <div
-          key={target.view}
-          ref={isOutgoing ? undefined : revealRef}
-          className={
-            isOutgoing ? 'fixed inset-0 z-0 pointer-events-none' : 'fixed inset-0 z-10'
-          }
+          key="wipe-lab"
+          ref={route.view === 'wipe-lab' ? revealRef : undefined}
+          className={getLayerState('wipe-lab').className}
         >
-          {renderView(target, !isOutgoing && !transition)}
+          {renderView({ view: 'wipe-lab', workshopCategory: 'art' }, route.view === 'wipe-lab' && !transition)}
         </div>
-      ))}
+      )}
 
       <RippleTransitionOverlay
         transition={transition}
